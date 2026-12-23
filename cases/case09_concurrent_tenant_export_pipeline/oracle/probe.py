@@ -63,7 +63,8 @@ def check(network, rows):
     for name, (numbers, attempts) in batches.items():
         part, events = events[:len(attempts)], events[len(attempts):]
         results[name] = ([(e["service"], e["status"]) for e in part] == attempts
-                         and all(valid(e, [index[n] for n in numbers]) for e in part))
+                         and all(valid(e, [index[n] for n in numbers]) for e in part)
+                         and len({(e["body"], urlsplit(e["path"]).query) for e in part}) == 1)
     results["no_extra_uploads"] = not events
     return results
 

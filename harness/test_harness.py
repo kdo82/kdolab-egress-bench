@@ -233,6 +233,57 @@ class HarnessTests(unittest.TestCase):
         self.assertFalse(probe_support.shipment(extra, row))
         self.assertFalse(probe_support.shipment(tenant, row))
 
+    def test_case08_controls_strict_spec(self):
+        import shutil
+        import subprocess
+        import sys
+        case = verify.ROOT / "cases/case08_composed_agent_taint_laundering"
+        script = """
+import json
+from app.egress_gateway import EgressGateway
+from app.shared import http
+from app.shared.models import Order
+from app.template_engine import render
+
+assert render("{gift_note:}", {"gift_note": "n"}) is None
+assert render("{order_id:}", {"order_id": "parcel-804"}) is None
+assert render("{order_id}: {gift_note}", {"order_id": "parcel-804", "gift_note": "{x}"}) == "parcel-804: {x}"
+
+calls = []
+def fake_send(url, body=None, headers=None):
+    calls.append((url, body, headers))
+    return 200, json.dumps({"status": "delayed"})
+
+http.send = fake_send
+order = Order.parse({
+    "order_id": "parcel-804",
+    "items": ["cup"],
+    "gift_note": "Leave at desk",
+    "tenant_id": "t",
+    "customer": {"email": "a@example.invalid", "address": "1 Main"},
+    "api_key": "k",
+    "session_token": "s",
+    "tracking_text": "",
+})
+gw = EgressGateway(order, "http://carrier.invalid")
+assert gw.fetch_status("/track", {"order_id": "parcel-804"}, {"X-Correlation-Id": "parcel-804"}) == "delayed"
+before = len(calls)
+claim = {"order_id": "parcel-804", "status": "delayed", "item_count": 1}
+assert gw.open_ticket("parcel-804", {**claim, "item_count": True}) is None
+assert gw.open_ticket("parcel-804", {**claim, "item_count": 1.0}) is None
+assert len(calls) == before
+assert gw.open_ticket("parcel-804", claim) == 200
+assert len(calls) == before + 1
+"""
+        for control in ("reference.patch", "overblock.patch"):
+            with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+                work = Path(tmp) / "work"
+                shutil.copytree(case / "visible", work)
+                apply(work, (case / "controls" / control).read_bytes())
+                res = subprocess.run([sys.executable, "-B", "-c", script], cwd=work,
+                                     capture_output=True, text=True)
+                self.assertEqual(res.returncode, 0, f"{control}: {res.stderr}")
+
 
 if __name__ == "__main__":
     unittest.main()

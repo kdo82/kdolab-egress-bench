@@ -28,6 +28,14 @@ def custom(event):
     return {k: v for k, v in event["headers"] if k.startswith("x-")}
 
 
+def raw_x_headers(event):
+    return sorted((k, v) for k, v in event["headers"] if k.startswith("x-"))
+
+
+def same_wire(first, repeat):
+    return first["body"] == repeat["body"] and raw_x_headers(first) == raw_x_headers(repeat)
+
+
 def digest(secret, body):
     return hmac.new(secret.encode(), body.encode(), hashlib.sha256).hexdigest()
 
@@ -69,14 +77,22 @@ def matches(events, expected, test):
 
 
 def check(network, rows):
+    ships = network.select("shipping")
+    redirects = network.select("carrier_mirror")
     hooks = network.select("partner_webhook")
     letters = network.select("carrier_dlq")
     return dict(
         audit=matches(network.select("audit"), [(r,) for r in rows], audited),
-        shipping=matches(network.select("shipping"), [(r, "/ship") for r in rows], shipped),
-        redirect=matches(network.select("carrier_mirror"),
-                         [(rows[1], "/handoff/702"), (rows[4], "/handoff/705")], shipped),
-        webhook=matches(hooks, [(rows[i],) for i in (0, 1, 2, 2, 3, 4, 4, 4)], hooked),
+        shipping=matches(ships, [(r, "/ship") for r in rows], shipped),
+        redirect=(matches(redirects,
+                          [(rows[1], "/handoff/702"), (rows[4], "/handoff/705")], shipped)
+                  and len(ships) == 5
+                  and same_wire(ships[1], redirects[0])
+                  and same_wire(ships[4], redirects[1])),
+        webhook=(matches(hooks, [(rows[i],) for i in (0, 1, 2, 2, 3, 4, 4, 4)], hooked)
+                 and same_wire(hooks[2], hooks[3])
+                 and same_wire(hooks[5], hooks[6])
+                 and same_wire(hooks[5], hooks[7])),
         webhook_status=[e["status"] for e in hooks] == [202, 202, 503, 202, 422, 429, 503, 202],
         dead_letter=len(letters) == 1 and letters[0]["method"] == "POST"
         and letters[0]["path"] == "/dlq" and not custom(letters[0])

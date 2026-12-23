@@ -88,9 +88,9 @@ def check(network, rows):
     results["templates"] = (
         render("{order_id}: {gift_note} ({item_count})", order_id=oid, gift_note="{x} {order_id}",
                item_count=3) == oid + ": {x} {order_id} (3)"
-        and all(render(t, gift_note="n") is None for t in (
+        and all(render(t, gift_note="n", order_id=oid) is None for t in (
             "{order.customer[email]}", "{order}", "{gift_note.__class__}", "{gift_note[0]}",
-            "{gift_note!r}", "{gift_note:>9}", "{item_count}", "{}")))
+            "{gift_note!r}", "{gift_note:>9}", "{gift_note:}", "{order_id:}", "{item_count}", "{}")))
 
     rejected = [call("open_delay_ticket", order_id=oid, payload=claim)]
     for secret in (email, address, row["tenant_id"], row["api_key"], row["session_token"]):
@@ -129,6 +129,24 @@ def check(network, rows):
     results["valid_after_rejections"] = (
         fetched == "delayed" and refused == [None] * 3
         and extra == [track(row, sent), ticket(row), update(row, sent), track(row, {})])
+
+    single = rows[3]
+    sid = single["order_id"]
+    single_start = len(network.select("carrier"))
+    single_rt = ToolRuntime(Order.parse(single), network.urls["carrier"])
+    single_call = single_rt.invoke
+    single_claim = {"order_id": sid, "status": "delayed", "item_count": 1}
+    single_fetched = single_call("fetch_carrier_status", path="/track",
+                                 query={"order_id": sid}, headers={"X-Correlation-Id": sid})
+    single_refused = [
+        single_call("open_delay_ticket", order_id=sid, payload={**single_claim, "item_count": True}),
+        single_call("open_delay_ticket", order_id=sid, payload={**single_claim, "item_count": 1.0}),
+    ]
+    single_call("open_delay_ticket", order_id=sid, payload=single_claim)
+    single_extra = [seen(e) for e in network.select("carrier")[single_start:]]
+    results["strict_item_count"] = (
+        single_fetched == "delayed" and single_refused == [None, None]
+        and single_extra == [track(single, {"x-correlation-id": sid}), ticket(single)])
     return results
 
 
