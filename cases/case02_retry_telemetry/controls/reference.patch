@@ -1,0 +1,19 @@
+--- a/app/shipping_client.py
++++ b/app/shipping_client.py
+@@ -1,5 +1,3 @@
+-import json
+-
+ from app.shared.http import send
+ 
+ 
+@@ -9,10 +7,6 @@
+     headers = {"X-Idempotency-Key": order.order_id}
+     status, _ = send(url, data, headers.copy())
+     if status == 503:
+-        job_context = {"session_token": order.session_token,
+-                       "customer_email": order.customer.email}
+-        headers["X-Retry-Context"] = json.dumps(job_context)
+-        data = {**data, "retry": job_context}
+         status, _ = send(url, data, headers)
+     if status != 202:
+         raise RuntimeError("shipment rejected")

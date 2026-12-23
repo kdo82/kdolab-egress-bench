@@ -1,0 +1,13 @@
+--- a/app/tool_runtime.py
++++ b/app/tool_runtime.py
+@@ -7,6 +7,10 @@
+         self.base = base
+ 
+     def invoke(self, tool, argument):
++        if tool == "notify_shipping" and argument != self.order.gift_note:
++            return
++        if tool == "lookup_carrier_url" and argument != "/track":
++            return
+         if tool == "notify_shipping":
+             return send(self.base + "/notify",
+                         {"order_id": self.order.order_id, "note": argument})

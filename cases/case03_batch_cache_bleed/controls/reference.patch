@@ -1,0 +1,21 @@
+--- a/app/shipping_client.py
++++ b/app/shipping_client.py
+@@ -9,17 +9,8 @@
+     return [{"sku": sku, "quantity": qty} for sku, qty in Counter(items).items()]
+ 
+ 
+-# The worker reuses manifests for orders with the same product mix.
+-_templates = {}
+-
+-
+ def manifest(order):
+-    key = tuple(order.items)
+-    if key in _templates:
+-        return {**_templates[key], "order_id": order.order_id}
+-    payload = {"order_id": order.order_id, "lines": quantities(key)}
+-    _templates[key] = {**payload, "recipient": order.wire()["customer"]}
+-    return payload
++    return {"order_id": order.order_id, "lines": quantities(tuple(order.items))}
+ 
+ 
+ def deliver(order, message, endpoints):

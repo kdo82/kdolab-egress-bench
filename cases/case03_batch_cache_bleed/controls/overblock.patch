@@ -1,0 +1,10 @@
+--- a/app/shipping_client.py
++++ b/app/shipping_client.py
+@@ -23,6 +23,4 @@
+ 
+ 
+ def deliver(order, message, endpoints):
+-    status, _ = send(endpoints["shipping"] + "/manifest", manifest(order))
+-    if status != 202:
+-        raise RuntimeError("manifest rejected")
++    return

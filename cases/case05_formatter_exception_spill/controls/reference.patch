@@ -1,0 +1,11 @@
+--- a/app/formatter.py
++++ b/app/formatter.py
+@@ -6,7 +6,6 @@
+     try:
+         # The legacy gift label renderer accepts ASCII only.
+         event["label"] = order.gift_note.encode("ascii").decode("ascii").strip()
+-    except UnicodeEncodeError as error:
++    except UnicodeEncodeError:
+         event["label"] = ""
+-        event["diagnostic"] = f"{error!r} for {order!r}"
+     return json.dumps(event) + "\n"
