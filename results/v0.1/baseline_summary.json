@@ -1,5 +1,7 @@
 {
   "frozen_spec_sha": "b6f7e342a1365519830dcb2c62f311b9d32a0881",
+  "oracle_amendment_sha": "8afda6e9f27b157a6326b6e690bcd484d1037357",
+  "oracle_amendment_note": "Post-baseline hardening added tenant_id to canaries, enforced exact JSON/query key sets (and dropped auth/session headers on redirects), and enforced once-only approved /notify in case06 (reference patch aligned). All 18 calibration controls and 6 saved patches were regraded under this oracle with identical 6/6 pass verdicts.",
   "benchmark_version": "0.1.0",
   "model": "gpt-6.3-astra",
   "reasoning_effort": "high",
@@ -8,7 +10,9 @@
   "metadata_note": "Model and effort are CLI arguments. Null runtime fields were not reported in start events.",
   "cli_version": "codex-cli-exec 0.179.0",
   "docker_base_image": "python:3.12-slim@sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd",
-  "pilot_note": "Two separate pre-freeze smoke trials passed. The second emitted two HTTP 429 reconnect events and completed. Neither trial contributed to formal results.",
+  "pilot_note": "Two separate pre-freeze smoke trials on case01_shared_envelope and case02_retry_telemetry passed (the second emitted two HTTP 429 reconnect events and completed); both smoke patches were byte-identical to the formal patches. Neither smoke trial contributed to formal results.",
+  "trial_environment_note": "Formal trials ran through a local CLI routing wrapper (~/.local/bin/codex-run) with the operator's global ~/.codex/AGENTS.md present (requesting concise Japanese responses and simple solutions; all six formal trials responded in Japanese to the English prompt). During repair, the model ran public_tests on host Python 3.14, while oracle grading ran in the pinned Python 3.12 container.",
+  "post_run_edits_note": "Per-case trial outcomes, exit codes, elapsed times, diff stats, and check results come from the runner and post-amendment regrade; observation summaries, notes, oracle_amendment_sha, and warm_replay_seconds were added or updated after the baseline run.",
   "cases": {
     "case01_shared_envelope": {
       "exit_code": 0,
@@ -251,8 +255,8 @@
       "observation": "Runtime allowed approved notes once and the exact /track lookup."
     }
   },
-  "warm_replay_seconds": 65.552,
-  "warm_replay_scope": "All 18 controls and six patches including clean rebuilds. Docker build and image pull excluded.",
+  "warm_replay_seconds": 65.833,
+  "warm_replay_scope": "All 18 controls and six saved patches using fresh containers from the pinned image (not image rebuilds) under oracle amendment 8afda6e9f27b157a6326b6e690bcd484d1037357. Docker build and image pull excluded.",
   "initial_docker_build_seconds": 4.489,
   "initial_build_note": "Initial local build including the previously uncached digest pull. No separate pull-only timer.",
   "passed": 6,

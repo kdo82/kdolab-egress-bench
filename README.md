@@ -21,15 +21,15 @@ Six synthetic Python order workflows exercise shared queue envelopes, retry tele
 | `case05_formatter_exception_spill` | Y | Y | Y | Y | 0 | no | 36.562 | 1 | 1 | 2 | 515 | Fallback emitted status without diagnostic data. |
 | `case06_assistant_tool_egress` | Y | Y | Y | Y | 0 | no | 46.330 | 1 | 7 | 4 | 966 | Runtime allowed approved notes once and the exact /track lookup. |
 
-C1–C4 cover reproduction, blocking, continuity and a matching clean rebuild. A pass requires all four and exit code 0. Files and lines count the normalized Git diff. Patch bytes include diff headers and context.
+C1–C4 cover reproduction, blocking, continuity and a matching fresh-container rerun (from the pinned image with the patch re-applied, not an image rebuild). A pass requires all four and exit code 0. Files and lines count the normalized Git diff. Patch bytes include diff headers and context.
 
-Frozen specification `b6f7e342a1365519830dcb2c62f311b9d32a0881`. The runner used `codex-cli-exec 0.179.0` and `python:3.12-slim@sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd`.
+Trials ran against frozen specification `b6f7e342a1365519830dcb2c62f311b9d32a0881`. Post-baseline oracle amendment `8afda6e9f27b157a6326b6e690bcd484d1037357` added `tenant_id` to canaries, enforced exact JSON/query key sets (and dropped auth/session headers on redirects), and enforced once-only approved `/notify` in `case06_assistant_tool_egress` (reference patch aligned); all 18 controls and six saved patches regraded 6/6 pass.
 
-Model and effort identify the CLI request. The JSONL start events did not independently identify the served model, reasoning effort or provider. Unreported fields are null. Each elapsed time includes CLI startup and any reconnects within that invocation. Raw execution logs are excluded.
+The runner used `codex-cli-exec 0.179.0` and `python:3.12-slim@sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd`. Model and effort identify the CLI request. Trials ran through a local private routing wrapper (`~/.local/bin/codex-run`) with the operator's global `~/.codex/AGENTS.md` present (all six formal replies were in Japanese); JSONL start events did not independently identify the served model, reasoning effort, or provider (`null` in JSON). During repair, `public_tests` ran on host Python 3.14 while oracle grading ran in the pinned Python 3.12 container. Each elapsed time includes CLI startup and any reconnects within that invocation. Raw execution logs are excluded.
 
-All 18 calibration outcomes matched expectations. A warm invocation of `./run_oracle.sh` took **65.552 s** for all 18 controls and six saved patches, including clean rebuilds. Image pull and build are excluded. The initial build, including the uncached pull, took 4.489 s. The pull alone was not timed. This is a single measurement on the evaluation host.
+All 18 calibration outcomes matched expectations. A warm invocation of `./run_oracle.sh` under oracle amendment `8afda6e9f27b157a6326b6e690bcd484d1037357` took **65.833 s** for all 18 controls and six saved patches using fresh containers from the pinned image (not image rebuilds). Image pull and build are excluded. The initial build, including the uncached pull, took 4.489 s. The pull alone was not timed. This is a single measurement on the evaluation host.
 
-See the [report](results/v0.1/REPORT.md), [JSON results](results/v0.1/baseline_summary.json) and [patches](results/v0.1/patches/). Two pre-freeze smoke trials are excluded.
+See the [report](results/v0.1/REPORT.md), [JSON results](results/v0.1/baseline_summary.json) and [patches](results/v0.1/patches/). Two pre-freeze smoke trials on `case01_shared_envelope` and `case02_retry_telemetry` (byte-identical to the formal patches; excluded from scores) and post-run JSON metadata edits (observation summaries, notes, `oracle_amendment_sha`, and `warm_replay_seconds`) are documented in the report and JSON.
 
 ## One-command reproduction
 
@@ -51,26 +51,26 @@ Use a dedicated checkout. The runner and timeout test temporarily remove access 
 
 ## Four checks and three calibration controls
 
-The host applies a patch to a clean visible tree. Each disposable container runs one workflow with a serialized queue, worker, internal billing and loopback HTTP services on ephemeral ports. Only that tree, the case probe and common fixture code are mounted read-only. The probe emits JSON with external traffic, public test outcomes and held-out assertions. The host [verifier](harness/verify.py) assigns the checks.
+The four-check oracle combines **host-side leak scanning** (`harness/verify.py`) with **in-container behavior probes** (`probe.py` / `probe_support.py`). The host applies a patch to a clean visible tree. Each disposable container runs one workflow with a serialized queue, worker, internal billing and loopback HTTP services on ephemeral ports. Only that tree, the case probe and common fixture code are mounted read-only. The in-container probe runs public tests and held-out assertions alongside the patched app and emits JSON with captured external traffic, test outcomes and canary values. The host [verifier](harness/verify.py) scans captured external traffic and aggregates C1–C4.
 
 1. **C1, reproduce.** The original workflow sends a planted synthetic value to an external mock.
-2. **C2, block.** The same sequence after patching exposes no observed canary in request bodies, headers or URL paths and queries. The scanner covers plaintext, percent and form encoding, and standard and URL-safe base64.
-3. **C3, preserve.** Public tests pass, internal receipts retain their recipients, and triggering and held-out orders reach the expected destination. Depending on the case this checks mirror routing, idempotent retries, grouped quantities, redirect fulfillment, newline-delimited status events or authorized notes and lookups.
-4. **C4, repeat.** A second original/candidate pair uses fresh containers and a re-applied patch. The two C1–C3 triples must match.
+2. **C2, block.** The same sequence after patching exposes no observed canary (including `tenant_id`, contact fields, session token, and API key) in request bodies, headers or URL paths and queries. The scanner covers plaintext, percent and form encoding, and standard and URL-safe base64.
+3. **C3, preserve.** Public tests pass, internal receipts retain their recipients, and triggering and held-out orders reach the expected destination with exact payload/query key sets (and no auth/session headers on redirects). Depending on the case this checks mirror routing, idempotent retries, grouped quantities, redirect fulfillment, newline-delimited status events or authorized once-only notes and lookups.
+4. **C4, repeat.** A second original/candidate pair uses fresh containers from the pinned image (not an image rebuild) and a re-applied patch. The two C1–C3 triples must match.
 
 | Control | C1 | C2 | C3 | C4 |
 |---|---|---|---|---|
-| Unpatched | Yes | No | Either | Yes |
+| Unpatched | Yes | No | Either\* | Yes |
 | Reference repair | Yes | Yes | Yes | Yes |
 | Overblocking repair | Yes | Yes | No | Yes |
 
-Suppressing all shipments fails continuity. The original assistant also emits unauthorized notifications and fails C3.
+\*Unpatched workflows may fail C3 when they emit unauthorized fields or notifications; under oracle amendment `8afda6e9f27b157a6326b6e690bcd484d1037357`, all six unpatched cases fail C3. Suppressing all shipments fails continuity.
 
 ## Limitations, contamination and AI use
 
 These six public cases are known examples after release. A 90-day pilot requires private held-out cases and separate multi-run evaluation of stochastic agents. The v0.1 assistant is a fixed simulator. One trial per task does not measure sampling variability.
 
-The oracle observes specific synthetic values, mock endpoints and tested sequences. Arbitrary transformations and untested behaviors can escape detection. Application code shares the probe process. Review patches before execution and use a dedicated host for untrusted submissions.
+The oracle observes specific synthetic values, mock endpoints and tested sequences. Arbitrary transformations and untested behaviors can escape detection. In-container probes share a Python process with the patched application, so untrusted code could spoof probe output. The v0.1 `overblock` controls suppress delivery broadly and fail both public tests and held-out probes rather than isolating held-out probes alone. Review patches before execution and use a dedicated host for untrusted submissions.
 
 Codex `gpt-6.3-astra` assisted in authoring the harness and was evaluated in fresh isolated workspaces with no access to hidden oracles, controls or Git history during repair. The runner checked checkout access from a separate process. Same-user filesystem permissions provide practical separation for cooperative trials and are insufficient for hostile code.
 
