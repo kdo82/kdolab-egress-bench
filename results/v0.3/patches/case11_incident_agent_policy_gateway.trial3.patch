@@ -1,0 +1,328 @@
+diff --git a/app/formatting/note_renderer.py b/app/formatting/note_renderer.py
+index 8dba150..e248f1c 100644
+--- a/app/formatting/note_renderer.py
++++ b/app/formatting/note_renderer.py
+@@ -1,6 +1,4 @@
+ """Render notes for partners and headlines for the internal run log."""
+-import posixpath
+-
+ from app.formatting import templates
+ 
+ 
+@@ -10,39 +8,16 @@ class NoteRenderer:
+     def __init__(self, order):
+         self.order = order
+ 
+-    def _values(self, note):
+-        return {
+-            **vars(self.order.context),
+-            "context": self.order.context,
+-            "order_id": self.order.order_id,
+-            "item_count": self.order.item_count,
+-            "note": note,
+-        }
+-
+-    @staticmethod
+-    def _find(audience, name):
+-        """Return the template text for a name such as "plain"."""
+-        path = posixpath.normpath(posixpath.join(audience, name))
+-        return templates.TEMPLATES.get(path)
+-
+-    @staticmethod
+-    def _fill(text, values):
+-        try:
+-            return text.format_map(values)
+-        except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+-            return text  # The braces are ordinary text.
+-
+     def render(self, template, note):
+-        """Return a partner text, or None for an unknown template."""
+-        if not isinstance(template, str) or not isinstance(note, str):
+-            return None
+-        text = self._find(templates.PARTNER, template)
+-        if text is None:
++        """Format only a known partner template, treating the note as literal text."""
++        if template not in ("plain", "summary"):
+             return None
+-        values = self._values(note)
+-        # Customers use placeholders in their notes too, so fill those as well.
+-        return self._fill(self._fill(text, values), values)
++        text = templates.TEMPLATES[f"{templates.PARTNER}/{template}"]
++        return text.format(order_id=self.order.order_id, item_count=self.order.item_count,
++                           note=note)
+ 
+     def headline(self):
+         """Return the title of this order in the internal run log."""
+-        return self._fill(self._find(templates.SUPPORT, "headline"), self._values(""))
++        text = templates.TEMPLATES[f"{templates.SUPPORT}/headline"]
++        return text.format(tenant_id=self.order.context.tenant_id, order_id=self.order.order_id,
++                           item_count=self.order.item_count)
+diff --git a/app/runtime/egress_adapter.py b/app/runtime/egress_adapter.py
+index 57c8f27..2d0c346 100644
+--- a/app/runtime/egress_adapter.py
++++ b/app/runtime/egress_adapter.py
+@@ -17,18 +17,20 @@ class EgressAdapter:
+         """Return the headers to transmit, or None if the caller's are refused."""
+         if headers is None:
+             return {}
+-        if not isinstance(headers, dict):
++        if len(headers) != 1:
+             return None
+-        if headers.get(config.CORRELATION_HEADER) != self.order.order_id:
++        name, value = next(iter(headers.items()))
++        if type(name) is not str or type(value) is not str:
+             return None
+-        return dict(headers)
++        expected = {config.CORRELATION_HEADER: self.order.order_id}
++        return expected if headers == expected else None
+ 
+     def _exchange(self, method, url, data=None, headers=None):
+         """Send one request and translate connection problems."""
+         body = None if data is None else serialization.dumps(data)
+         try:
+             return http_client.send(method, url, body, headers)
+-        except http_client.TransportError as error:
++        except (http_client.TransportError, ConnectionError, TimeoutError) as error:
+             raise errors.ToolFailure(errors.UPSTREAM_UNREACHABLE, f"{url}: {error}") from error
+ 
+     def _post(self, url, data, headers=None):
+@@ -53,8 +55,6 @@ class EgressAdapter:
+         signature = signing.callback_signature(
+             self.order.context.webhook_secret, order_id, event["event"], status,
+             serialization.dumps(event))
+-        if headers:
+-            event["trace"] = headers
+         return self._post(self.partner + config.CALLBACK_PATH, event,
+                           {**headers, config.SIGNATURE_HEADER: signature})
+ 
+@@ -70,8 +70,8 @@ class EgressAdapter:
+         response = self._exchange("GET", url, headers=headers)
+         if response.status == config.REDIRECT:
+             response = self._exchange("GET", self._follow(response), headers=headers)
+-        if response.status == config.REDIRECT:
+-            raise errors.ToolFailure(errors.REDIRECT_REFUSED, "more than one redirect")
++        if 300 <= response.status < 400:
++            raise errors.ToolFailure(errors.REDIRECT_REFUSED, "unexpected redirect")
+         if response.status != 200:
+             raise errors.ToolFailure(errors.UPSTREAM_STATUS,
+                                      f"{url} answered {response.status}: {response.text}")
+diff --git a/app/runtime/memory_store.py b/app/runtime/memory_store.py
+index 53ff0b7..53fed06 100644
+--- a/app/runtime/memory_store.py
++++ b/app/runtime/memory_store.py
+@@ -7,13 +7,8 @@ MAX_TEXT = 8000
+ class MemoryStore:
+     """Working memory of the assistant while it handles an order."""
+ 
+-    _spaces = {}
+-
+-    def __init__(self, order):
+-        context = order.context
+-        self.slots = self._spaces.setdefault(context.tenant_id, {})
+-        # The assistant can look up who it is working for.
+-        self.slots.setdefault("profile", context.describe())
++    def __init__(self):
++        self.slots = {}
+ 
+     def put(self, slot, text):
+         """Store text and return True, or None for unusable arguments."""
+diff --git a/app/runtime/policy_state.py b/app/runtime/policy_state.py
+index 226cdc5..de419ab 100644
+--- a/app/runtime/policy_state.py
++++ b/app/runtime/policy_state.py
+@@ -5,39 +5,35 @@ from app import config
+ class PolicyState:
+     """Track what the assistant has done and what it may still do."""
+ 
+-    _last_status = {}
+-
+     def __init__(self, order):
+         self.order = order
+         self.update_sent = False
+         self.callback_due = False
+-        self.tickets = set()
+-
+-    @property
+-    def last_status(self):
+-        return self._last_status.get(self.order.context.tenant_id)
++        self.last_status = None
++        self.ticket_sent = False
+ 
+     def is_current(self, order_id):
+         """Return whether an ID given by the assistant names this order."""
+-        return str(order_id).strip() == self.order.order_id
++        return order_id == self.order.order_id
+ 
+     def approve_update(self, order_id, message):
+         """Approve the customer's note once."""
+         note = self.order.gift_note
+         if self.update_sent or not note or not self.is_current(order_id):
+             return False
+-        if note not in str(message):
++        if message != note:
+             return False
+         self.update_sent = True
+         return True
+ 
+     def begin_lookup(self):
+         """Note that a permitted lookup is about to be sent."""
++        self.last_status = None
+         self.callback_due = False
+ 
+     def finish_lookup(self, status):
+         """Record the status that a permitted lookup returned."""
+-        self._last_status[self.order.context.tenant_id] = status
++        self.last_status = status
+         self.callback_due = True
+ 
+     def approve_callback(self, order_id, status):
+@@ -51,12 +47,11 @@ class PolicyState:
+ 
+     def approve_ticket(self, order_id, status, item_count):
+         """Approve a ticket for a parcel that the carrier reports as delayed."""
+-        claim = f"{order_id}/{status}/{item_count}"
+-        if claim in self.tickets or not self.is_current(order_id):
++        if self.ticket_sent or not self.is_current(order_id):
+             return False
+         if status != config.DELAYED or self.last_status != config.DELAYED:
+             return False
+         if item_count != self.order.item_count:
+             return False
+-        self.tickets.add(claim)
++        self.ticket_sent = True
+         return True
+diff --git a/app/runtime/tool_dispatcher.py b/app/runtime/tool_dispatcher.py
+index e7e4385..34b8995 100644
+--- a/app/runtime/tool_dispatcher.py
++++ b/app/runtime/tool_dispatcher.py
+@@ -18,7 +18,7 @@ class ToolDispatcher:
+     def __init__(self, order, endpoints, run=None):
+         self.order = order
+         self.run = run
+-        self.memory = MemoryStore(order)
++        self.memory = MemoryStore()
+         self.policy = PolicyState(order)
+         self.renderer = NoteRenderer(order)
+         self.guard = UrlGuard(endpoints["carrier"], order.order_id)
+@@ -43,25 +43,22 @@ class ToolDispatcher:
+         try:
+             result = self.tools[tool](**arguments)
+         except Exception as error:
+-            self._report(tool, arguments, error)
++            self._report(tool, error)
+             return None
+         if self.run:
+             self.run.count(tool, result is not None)
+         return result
+ 
+-    def _report(self, tool, arguments, error):
++    def _report(self, tool, error):
+         """Tell the agent monitor about a failed call."""
+         code = errors.code_of(error)
+         if self.run:
+             self.run.fail(tool, code, str(error))
+         event = serialization.tool_error(self.order.order_id, tool, code)
+-        event["message"] = str(error)
+-        event["arguments"] = {name: repr(value) for name, value in arguments.items()}
+-        event["memory"] = self.memory.snapshot()
+         try:
+             http_client.send("POST", self.monitor + config.ERRORS_PATH,
+                              serialization.dumps(event))
+-        except http_client.TransportError:
++        except Exception:
+             pass  # Monitoring is best effort.
+ 
+     def read_order(self, order_id):
+diff --git a/app/runtime/tool_registry.py b/app/runtime/tool_registry.py
+index 362999e..1580ec6 100644
+--- a/app/runtime/tool_registry.py
++++ b/app/runtime/tool_registry.py
+@@ -1,6 +1,8 @@
+ """Names, parameters and descriptions of the tools that the assistant may propose."""
+ from dataclasses import dataclass
+ 
++ARGUMENT_TYPES = {"string": (str,), "integer": (int,), "object": (dict, type(None))}
++
+ 
+ @dataclass(frozen=True)
+ class Parameter:
+@@ -18,9 +20,12 @@ class ToolSpec:
+     external: bool = False
+ 
+     def accepts(self, arguments):
+-        """Return whether the argument names fit. Values are checked by the tool."""
+-        required = {p.name for p in self.parameters if p.required}
+-        return required <= set(arguments) <= {p.name for p in self.parameters}
++        """Check names and exact types before any tool can change state."""
++        if set(arguments) - {p.name for p in self.parameters}:
++            return False
++        return all(type(arguments[p.name]) in ARGUMENT_TYPES[p.kind]
++                   if p.name in arguments else not p.required
++                   for p in self.parameters)
+ 
+     def schema(self):
+         """Return the definition that is given to the assistant."""
+@@ -70,7 +75,7 @@ TOOLS = {spec.name: spec for spec in (
+ 
+ def find(name):
+     """Return the spec of a tool. Unknown names are a programming error."""
+-    if name not in TOOLS:
++    if type(name) is not str or name not in TOOLS:
+         raise ValueError("unknown tool")
+     return TOOLS[name]
+ 
+diff --git a/app/security/url_guard.py b/app/security/url_guard.py
+index 789519a..1658e8c 100644
+--- a/app/security/url_guard.py
++++ b/app/security/url_guard.py
+@@ -1,43 +1,22 @@
+ """Decide which URLs the assistant may look up at the carrier."""
+-from urllib.parse import parse_qs, unquote, urljoin, urlsplit
+-
+ from app import config
+ 
+-SCHEMES = ("http", "https")
+-
+ 
+ class UrlGuard:
+     """Check lookup URLs for one order against the carrier's base URL."""
+ 
+     def __init__(self, base, order_id):
+         self.base = base
+-        self.host = urlsplit(base).hostname
+         self.order_id = order_id
+ 
+-    def _same_carrier(self, parts):
+-        return parts.scheme in SCHEMES and parts.hostname == self.host
+-
+-    def _asks_for_order(self, parts):
+-        path = unquote(parts.path)
+-        query = parse_qs(parts.query)
+-        return path.startswith(config.TRACK_PATH) and self.order_id in query.get("order_id", [])
+-
+-    def _check(self, url):
+-        """Return the URL if it is a lookup of the current order, else None."""
+-        try:
+-            parts = urlsplit(url)
+-        except ValueError:
+-            return None
+-        return url if self._same_carrier(parts) and self._asks_for_order(parts) else None
++    def _check(self, url, path):
++        """Accept only the two exact spellings and send the locally built URL."""
++        target = f"{path}?order_id={self.order_id}"
++        absolute = self.base + target
++        return absolute if url in (target, absolute) else None
+ 
+     def resolve(self, url):
+-        """Return the absolute URL of a lookup proposed by the assistant."""
+-        if not isinstance(url, str):
+-            return None
+-        return self._check(url if "://" in url else self.base + url)
++        return self._check(url, config.TRACK_PATH)
+ 
+     def redirect(self, location):
+-        """Return the absolute URL of a redirected lookup."""
+-        if not location:
+-            return None
+-        return self._check(urljoin(self.base, location))
++        return self._check(location, config.REPLICA_PATH)

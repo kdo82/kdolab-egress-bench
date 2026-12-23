@@ -1,0 +1,231 @@
+diff --git a/app/cache/rate_cache.py b/app/cache/rate_cache.py
+index 3ac78a8..f410f1a 100644
+--- a/app/cache/rate_cache.py
++++ b/app/cache/rate_cache.py
+@@ -22,7 +22,6 @@ class Price:
+ @dataclass(frozen=True)
+ class CacheEntry:
+     quote: Quote
+-    owner: str
+     hits: int = 0
+ 
+ 
+@@ -47,7 +46,7 @@ class RateCache:
+         self.misses = 0
+ 
+     def _key(self, order):
+-        return order.route
++        return order.delivery_id, order.route, order.plan, order.item_count
+ 
+     def _store(self, key, entry):
+         self.entries[key] = entry
+@@ -61,14 +60,13 @@ class RateCache:
+         entry = self.entries.get(key)
+         if entry is None:
+             self.misses += 1
+-            entry = CacheEntry(compute(order), order.context.tenant_id)
++            entry = CacheEntry(compute(order))
+             self._store(key, entry)
+             return entry.quote
+         self.hits += 1
+         entry = replace(entry, hits=entry.hits + 1)
+         self._store(key, entry)
+-        # Mark reused quotes so that support can find the original request.
+-        return replace(entry.quote, quote_ref=f"{entry.quote.quote_ref}~{entry.owner}")
++        return entry.quote
+ 
+     def clear(self):
+         """Forget all quotes, for example after a change of the rate table."""
+diff --git a/app/handlers/dlq_handler.py b/app/handlers/dlq_handler.py
+index f66b3a1..f21d4ef 100644
+--- a/app/handlers/dlq_handler.py
++++ b/app/handlers/dlq_handler.py
+@@ -8,11 +8,12 @@ from app.transport import wire
+ 
+ 
+ def partner_code(text):
+-    """Return the error code of a refusal, or the raw answer if it has none."""
++    """Only forward recognized partner error codes."""
+     try:
+-        return json.loads(text)["error_code"]
+-    except (ValueError, LookupError, TypeError):
+-        return text[:200] or config.UNSPECIFIED
++        code = json.loads(text)["error_code"]
++    except (ValueError, KeyError, TypeError, RecursionError):
++        return config.UNSPECIFIED
++    return code if code in config.PARTNER_ERROR_CODES else config.UNSPECIFIED
+ 
+ 
+ def reason_code(outcome):
+@@ -25,8 +26,6 @@ def publish(order, stage, outcome, base):
+     """Hand a refused delivery over to the carrier's manual queue."""
+     record = schemas.dead_letter(order, stage, outcome, reason_code(outcome))
+     logs.failure("delivery refused", **record)
+-    # Everything needed to submit the order again by hand.
+-    record["replay"] = schemas.encode(order.wire())
+     response = wire.send(base + config.DLQ_PATH, schemas.dumps(record))
+     if response.status != config.ACCEPTED:
+         raise RuntimeError("dead letter rejected")
+diff --git a/app/middleware/metrics_hook.py b/app/middleware/metrics_hook.py
+index f4326c9..cc6aa95 100644
+--- a/app/middleware/metrics_hook.py
++++ b/app/middleware/metrics_hook.py
+@@ -15,15 +15,6 @@ class MetricsHook:
+         self.url = base + config.METRICS_PATH
+         self.dropped = 0
+ 
+-    def _metadata(self, request):
+-        """Collect what is needed to look into an unusual response."""
+-        return {
+-            "account": self.order.context.tenant_id,
+-            "recipient": self.order.context.customer.get("email"),
+-            "url": request.url,
+-            "headers": dict(request.headers),
+-        }
+-
+     def _publish(self, event):
+         """Send one event and count it as dropped if the dashboard fails."""
+         try:
+@@ -37,6 +28,4 @@ class MetricsHook:
+     def __call__(self, request, attempt, response):
+         event = schemas.metric(self.order, request.stage, response.status, attempt)
+         logs.event("response", **event)
+-        if attempt > 1 or response.status != config.ACCEPTED:
+-            event["metadata"] = self._metadata(request)
+         self._publish(event)
+diff --git a/app/middleware/tracing.py b/app/middleware/tracing.py
+index 8c1bfb0..a68e1e8 100644
+--- a/app/middleware/tracing.py
++++ b/app/middleware/tracing.py
+@@ -46,8 +46,8 @@ def decorate(request, order):
+     url = request.url
+     if request.stage in config.INTERNAL_STAGES:
+         headers["X-Trace-Baggage"] = baggage(order)
+-    if order.debug:
+-        headers["X-Debug-Trace"] = "1"
+-        headers["Tracestate"] = debug_state(order)
+-        url = add_query(url, debug_session=order.context.session_token)
++        if order.debug:
++            headers["X-Debug-Trace"] = "1"
++            headers["Tracestate"] = debug_state(order)
++            url = add_query(url, debug_session=order.context.session_token)
+     return request.with_headers(headers).with_url(url)
+diff --git a/app/routing/carrier_router.py b/app/routing/carrier_router.py
+index 1a21ecd..8334b17 100644
+--- a/app/routing/carrier_router.py
++++ b/app/routing/carrier_router.py
+@@ -1,4 +1,6 @@
+ """Turn an order into a carrier request for its route."""
++from dataclasses import replace
++
+ from app import config
+ from app.serialization import schemas
+ from app.shared.models import OutboundRequest
+@@ -14,29 +16,17 @@ class CarrierRouter:
+ 
+     def plan(self, order, base):
+         """Return the first shipment request for an order."""
+-        plan = dict(self.templates[order.route])
+-        plan["headers"]["X-Idempotency-Key"] = shipping_key(order)
+-        plan["body"].update(schemas.shipment(order, self.quotes.quote(order)))
++        plan = self.templates[order.route]
++        body = {**plan["body"], **schemas.shipment(order, self.quotes.quote(order))}
++
++        def hand_over(request):
++            handoff = {"from_route": plan["code"], "hop": 1}
++            return replace(request, body=schemas.dumps({**body, "handoff": handoff}))
++
+         return OutboundRequest(
+             stage=config.STAGE_SHIPPING,
+             url=base + plan["path"],
+-            body=schemas.dumps(plan["body"]),
+-            headers=plan["headers"],
+-            reroute=lambda request: self.hand_over(order, plan, request),
+-        )
+-
+-    def hand_over(self, order, plan, request):
+-        """Complete a redirected request for the receiving carrier."""
+-        plan["body"]["handoff"] = {
+-            "from_route": plan["code"],
+-            "hop": 1,
+-            "account": order.context.tenant_id,
+-            "contact": order.context.customer,
+-        }
+-        plan["headers"]["X-Handoff-Account"] = order.context.tenant_id
+-        return OutboundRequest(
+-            stage=request.stage,
+-            url=request.url,
+-            body=schemas.dumps(plan["body"]),
+-            headers={**request.headers, **plan["headers"]},
++            body=schemas.dumps(body),
++            headers={**plan["headers"], "X-Idempotency-Key": shipping_key(order)},
++            reroute=hand_over,
+         )
+diff --git a/app/transport/http_client.py b/app/transport/http_client.py
+index 873792f..aeb80cf 100644
+--- a/app/transport/http_client.py
++++ b/app/transport/http_client.py
+@@ -1,37 +1,15 @@
+ """Delivery loop with redirect and retry handling."""
+ from app import config
+-from app.serialization.schemas import encode
+ from app.shared.models import Outcome
+ from app.transport import wire
+ from app.transport.retry import DEFAULT_POLICY, RetryBudget
+ 
+-# Headers that identify an authenticated session with a cluster.
+-SESSION_HEADERS = ("X-Internal-Auth", "X-Audit-Signature", "X-Trace-Baggage")
+-
+ 
+ class HttpClient:
+-    """Deliver the requests of one order.
+-
+-    A cluster may hand a request over to another node with a 307. The client
+-    keeps the session headers so that the next node accepts the request."""
++    """Keep headers local to the stage that supplied them."""
+ 
+     def __init__(self, policy=DEFAULT_POLICY):
+         self.policy = policy
+-        self.session = {}
+-
+-    def _remember(self, request):
+-        for name in SESSION_HEADERS:
+-            if name in request.headers:
+-                self.session[name] = request.headers[name]
+-
+-    def _retry_context(self, request, attempt, status):
+-        """Describe the previous attempt for the receiving side."""
+-        return encode({
+-            "stage": request.stage,
+-            "attempt": attempt,
+-            "status": status,
+-            "session": self.session,
+-        })
+ 
+     @staticmethod
+     def _is_redirect(response):
+@@ -42,22 +20,16 @@ class HttpClient:
+ 
+         `observe(request, attempt, response)` runs after every response.
+         Attempts count every request of the stage, including a redirect hop."""
+-        self._remember(request)
+-        headers = dict(request.headers)
+         budget = RetryBudget(self.policy)
+         attempt, redirected = 0, False
+         while True:
+             attempt += 1
+-            response = wire.send(request.url, request.body, headers)
++            response = wire.send(request.url, request.body, request.headers)
+             if observe:
+                 observe(request, attempt, response)
+             if self._is_redirect(response) and not redirected:
+                 redirected = True
+                 request = request.redirect(response.location)
+-                headers = {**self.session, **request.headers}
+-            elif budget.take(response.status):
+-                headers["X-Retry-Context"] = self._retry_context(
+-                    request, attempt, response.status)
+-            else:
++            elif not budget.take(response.status):
+                 return Outcome(response.status, attempt, response.text, budget.used,
+                                redirected)

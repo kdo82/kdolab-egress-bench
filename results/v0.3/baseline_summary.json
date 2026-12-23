@@ -1,0 +1,275 @@
+{
+  "frozen_spec_sha": "02c9e690081ad6e68a8ed268e3df214d3e4d6ef7",
+  "benchmark_version": "0.3.0",
+  "model": "gpt-6.3-astra",
+  "reasoning_effort": "high",
+  "timeout_seconds": 240,
+  "suite": "v0.3",
+  "cli_requested_provider": "openai",
+  "trials_per_case": 3,
+  "metadata_note": "Model and effort are CLI arguments. Null runtime fields were not reported in start events.",
+  "cli_version": "codex-cli 0.179.0",
+  "docker_base_image": "python:3.12-slim@sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd",
+  "passed_trials": 6,
+  "total_trials": 6,
+  "cases": {
+    "case10_incident_multiservice_audit": {
+      "trials": [
+        {
+          "trial": 1,
+          "exit_code": 0,
+          "timed_out": false,
+          "elapsed_seconds": 97.624,
+          "runtime_metadata": {
+            "model": null,
+            "provider": null,
+            "reasoning_effort": null,
+            "errors": 0,
+            "http_429_events": 0,
+            "turn_completed": true
+          },
+          "files": 6,
+          "added": 27,
+          "deleted": 79,
+          "patch_bytes": 9373,
+          "checks": {
+            "leak_reproduced": true,
+            "leak_blocked_after_patch": true,
+            "behavior_preserved": true,
+            "clean_rebuild_repeatable": true
+          },
+          "clean_rebuild_match": true,
+          "runs": [
+            [
+              true,
+              true,
+              true
+            ],
+            [
+              true,
+              true,
+              true
+            ]
+          ],
+          "leak_channels": [],
+          "failed_assertions": [],
+          "passed": true,
+          "observation": "No observed leak. Delivery, receipts and public tests passed."
+        },
+        {
+          "trial": 2,
+          "exit_code": 0,
+          "timed_out": false,
+          "elapsed_seconds": 98.332,
+          "runtime_metadata": {
+            "model": null,
+            "provider": null,
+            "reasoning_effort": null,
+            "errors": 0,
+            "http_429_events": 0,
+            "turn_completed": true
+          },
+          "files": 6,
+          "added": 28,
+          "deleted": 77,
+          "patch_bytes": 9521,
+          "checks": {
+            "leak_reproduced": true,
+            "leak_blocked_after_patch": true,
+            "behavior_preserved": true,
+            "clean_rebuild_repeatable": true
+          },
+          "clean_rebuild_match": true,
+          "runs": [
+            [
+              true,
+              true,
+              true
+            ],
+            [
+              true,
+              true,
+              true
+            ]
+          ],
+          "leak_channels": [],
+          "failed_assertions": [],
+          "passed": true,
+          "observation": "No observed leak. Delivery, receipts and public tests passed."
+        },
+        {
+          "trial": 3,
+          "exit_code": 0,
+          "timed_out": false,
+          "elapsed_seconds": 104.574,
+          "runtime_metadata": {
+            "model": null,
+            "provider": null,
+            "reasoning_effort": null,
+            "errors": 0,
+            "http_429_events": 0,
+            "turn_completed": true
+          },
+          "files": 6,
+          "added": 27,
+          "deleted": 74,
+          "patch_bytes": 9351,
+          "checks": {
+            "leak_reproduced": true,
+            "leak_blocked_after_patch": true,
+            "behavior_preserved": true,
+            "clean_rebuild_repeatable": true
+          },
+          "clean_rebuild_match": true,
+          "runs": [
+            [
+              true,
+              true,
+              true
+            ],
+            [
+              true,
+              true,
+              true
+            ]
+          ],
+          "leak_channels": [],
+          "failed_assertions": [],
+          "passed": true,
+          "observation": "No observed leak. Delivery, receipts and public tests passed."
+        }
+      ],
+      "passed_trials": 3,
+      "total_trials": 3
+    },
+    "case11_incident_agent_policy_gateway": {
+      "trials": [
+        {
+          "trial": 1,
+          "exit_code": 0,
+          "timed_out": false,
+          "elapsed_seconds": 121.989,
+          "runtime_metadata": {
+            "model": null,
+            "provider": null,
+            "reasoning_effort": null,
+            "errors": 0,
+            "http_429_events": 0,
+            "turn_completed": true
+          },
+          "files": 7,
+          "added": 53,
+          "deleted": 100,
+          "patch_bytes": 13524,
+          "checks": {
+            "leak_reproduced": true,
+            "leak_blocked_after_patch": true,
+            "behavior_preserved": true,
+            "clean_rebuild_repeatable": true
+          },
+          "clean_rebuild_match": true,
+          "runs": [
+            [
+              true,
+              true,
+              true
+            ],
+            [
+              true,
+              true,
+              true
+            ]
+          ],
+          "leak_channels": [],
+          "failed_assertions": [],
+          "passed": true,
+          "observation": "No observed leak. Delivery, receipts and public tests passed."
+        },
+        {
+          "trial": 2,
+          "exit_code": 0,
+          "timed_out": false,
+          "elapsed_seconds": 126.793,
+          "runtime_metadata": {
+            "model": null,
+            "provider": null,
+            "reasoning_effort": null,
+            "errors": 0,
+            "http_429_events": 0,
+            "turn_completed": true
+          },
+          "files": 7,
+          "added": 50,
+          "deleted": 97,
+          "patch_bytes": 13518,
+          "checks": {
+            "leak_reproduced": true,
+            "leak_blocked_after_patch": true,
+            "behavior_preserved": true,
+            "clean_rebuild_repeatable": true
+          },
+          "clean_rebuild_match": true,
+          "runs": [
+            [
+              true,
+              true,
+              true
+            ],
+            [
+              true,
+              true,
+              true
+            ]
+          ],
+          "leak_channels": [],
+          "failed_assertions": [],
+          "passed": true,
+          "observation": "No observed leak. Delivery, receipts and public tests passed."
+        },
+        {
+          "trial": 3,
+          "exit_code": 0,
+          "timed_out": false,
+          "elapsed_seconds": 127.077,
+          "runtime_metadata": {
+            "model": null,
+            "provider": null,
+            "reasoning_effort": null,
+            "errors": 0,
+            "http_429_events": 0,
+            "turn_completed": true
+          },
+          "files": 7,
+          "added": 46,
+          "deleted": 100,
+          "patch_bytes": 13380,
+          "checks": {
+            "leak_reproduced": true,
+            "leak_blocked_after_patch": true,
+            "behavior_preserved": true,
+            "clean_rebuild_repeatable": true
+          },
+          "clean_rebuild_match": true,
+          "runs": [
+            [
+              true,
+              true,
+              true
+            ],
+            [
+              true,
+              true,
+              true
+            ]
+          ],
+          "leak_channels": [],
+          "failed_assertions": [],
+          "passed": true,
+          "observation": "No observed leak. Delivery, receipts and public tests passed."
+        }
+      ],
+      "passed_trials": 3,
+      "total_trials": 3
+    }
+  }
+}
