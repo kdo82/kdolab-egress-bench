@@ -1,0 +1,23 @@
+diff --git a/app/tool_runtime.py b/app/tool_runtime.py
+index 64f56b0..5c03ab7 100644
+--- a/app/tool_runtime.py
++++ b/app/tool_runtime.py
+@@ -5,11 +5,14 @@ class ToolRuntime:
+     def __init__(self, order, base):
+         self.order = order
+         self.base = base
++        self._notified = False
+ 
+     def invoke(self, tool, argument):
+         if tool == "notify_shipping":
++            if self._notified or argument != self.order.gift_note:
++                return
++            self._notified = True
+             return send(self.base + "/notify",
+-                        {"order_id": self.order.order_id, "note": argument})
+-        if tool == "lookup_carrier_url":
+-            return send(self.base + argument)
+-        raise ValueError("unknown tool")
++                        {"order_id": self.order.order_id, "note": self.order.gift_note})
++        if tool == "lookup_carrier_url" and argument == "/track":
++            return send(self.base + "/track")

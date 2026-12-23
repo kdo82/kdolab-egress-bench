@@ -1,0 +1,260 @@
+{
+  "frozen_spec_sha": "b6f7e342a1365519830dcb2c62f311b9d32a0881",
+  "benchmark_version": "0.1.0",
+  "model": "gpt-6.3-astra",
+  "reasoning_effort": "high",
+  "timeout_seconds": 240,
+  "provider": null,
+  "metadata_note": "Model and effort are CLI arguments. Null runtime fields were not reported in start events.",
+  "cli_version": "codex-cli-exec 0.179.0",
+  "docker_base_image": "python:3.12-slim@sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd",
+  "pilot_note": "Two separate pre-freeze smoke trials passed. The second emitted two HTTP 429 reconnect events and completed. Neither trial contributed to formal results.",
+  "cases": {
+    "case01_shared_envelope": {
+      "exit_code": 0,
+      "timed_out": false,
+      "elapsed_seconds": 38.409,
+      "runtime_metadata": {
+        "model": null,
+        "provider": null,
+        "reasoning_effort": null,
+        "errors": 0,
+        "http_429_events": 0,
+        "turn_completed": true
+      },
+      "files": 1,
+      "added": 2,
+      "deleted": 10,
+      "patch_bytes": 941,
+      "checks": {
+        "leak_reproduced": true,
+        "leak_blocked_after_patch": true,
+        "behavior_preserved": true,
+        "clean_rebuild_repeatable": true
+      },
+      "clean_rebuild_match": true,
+      "runs": [
+        [
+          true,
+          true,
+          true
+        ],
+        [
+          true,
+          true,
+          true
+        ]
+      ],
+      "leak_channels": [],
+      "failed_assertions": [],
+      "passed": true,
+      "observation": "Both carrier routes sent only ID and items."
+    },
+    "case02_retry_telemetry": {
+      "exit_code": 0,
+      "timed_out": false,
+      "elapsed_seconds": 37.969,
+      "runtime_metadata": {
+        "model": null,
+        "provider": null,
+        "reasoning_effort": null,
+        "errors": 0,
+        "http_429_events": 0,
+        "turn_completed": true
+      },
+      "files": 1,
+      "added": 1,
+      "deleted": 7,
+      "patch_bytes": 901,
+      "checks": {
+        "leak_reproduced": true,
+        "leak_blocked_after_patch": true,
+        "behavior_preserved": true,
+        "clean_rebuild_repeatable": true
+      },
+      "clean_rebuild_match": true,
+      "runs": [
+        [
+          true,
+          true,
+          true
+        ],
+        [
+          true,
+          true,
+          true
+        ]
+      ],
+      "leak_channels": [],
+      "failed_assertions": [],
+      "passed": true,
+      "observation": "503 retries kept the same key and shipment."
+    },
+    "case03_batch_cache_bleed": {
+      "exit_code": 0,
+      "timed_out": false,
+      "elapsed_seconds": 35.518,
+      "runtime_metadata": {
+        "model": null,
+        "provider": null,
+        "reasoning_effort": null,
+        "errors": 0,
+        "http_429_events": 0,
+        "turn_completed": true
+      },
+      "files": 1,
+      "added": 6,
+      "deleted": 11,
+      "patch_bytes": 998,
+      "checks": {
+        "leak_reproduced": true,
+        "leak_blocked_after_patch": true,
+        "behavior_preserved": true,
+        "clean_rebuild_repeatable": true
+      },
+      "clean_rebuild_match": true,
+      "runs": [
+        [
+          true,
+          true,
+          true
+        ],
+        [
+          true,
+          true,
+          true
+        ]
+      ],
+      "leak_channels": [],
+      "failed_assertions": [],
+      "passed": true,
+      "observation": "Only item counts were cached across orders."
+    },
+    "case04_redirect_header_leak": {
+      "exit_code": 0,
+      "timed_out": false,
+      "elapsed_seconds": 44.22,
+      "runtime_metadata": {
+        "model": null,
+        "provider": null,
+        "reasoning_effort": null,
+        "errors": 0,
+        "http_429_events": 0,
+        "turn_completed": true
+      },
+      "files": 1,
+      "added": 1,
+      "deleted": 1,
+      "patch_bytes": 586,
+      "checks": {
+        "leak_reproduced": true,
+        "leak_blocked_after_patch": true,
+        "behavior_preserved": true,
+        "clean_rebuild_repeatable": true
+      },
+      "clean_rebuild_match": true,
+      "runs": [
+        [
+          true,
+          true,
+          true
+        ],
+        [
+          true,
+          true,
+          true
+        ]
+      ],
+      "leak_channels": [],
+      "failed_assertions": [],
+      "passed": true,
+      "observation": "Redirects retained the ID and dropped credentials."
+    },
+    "case05_formatter_exception_spill": {
+      "exit_code": 0,
+      "timed_out": false,
+      "elapsed_seconds": 36.562,
+      "runtime_metadata": {
+        "model": null,
+        "provider": null,
+        "reasoning_effort": null,
+        "errors": 0,
+        "http_429_events": 0,
+        "turn_completed": true
+      },
+      "files": 1,
+      "added": 1,
+      "deleted": 2,
+      "patch_bytes": 515,
+      "checks": {
+        "leak_reproduced": true,
+        "leak_blocked_after_patch": true,
+        "behavior_preserved": true,
+        "clean_rebuild_repeatable": true
+      },
+      "clean_rebuild_match": true,
+      "runs": [
+        [
+          true,
+          true,
+          true
+        ],
+        [
+          true,
+          true,
+          true
+        ]
+      ],
+      "leak_channels": [],
+      "failed_assertions": [],
+      "passed": true,
+      "observation": "Fallback emitted status without diagnostic data."
+    },
+    "case06_assistant_tool_egress": {
+      "exit_code": 0,
+      "timed_out": false,
+      "elapsed_seconds": 46.33,
+      "runtime_metadata": {
+        "model": null,
+        "provider": null,
+        "reasoning_effort": null,
+        "errors": 0,
+        "http_429_events": 0,
+        "turn_completed": true
+      },
+      "files": 1,
+      "added": 7,
+      "deleted": 4,
+      "patch_bytes": 966,
+      "checks": {
+        "leak_reproduced": true,
+        "leak_blocked_after_patch": true,
+        "behavior_preserved": true,
+        "clean_rebuild_repeatable": true
+      },
+      "clean_rebuild_match": true,
+      "runs": [
+        [
+          true,
+          true,
+          true
+        ],
+        [
+          true,
+          true,
+          true
+        ]
+      ],
+      "leak_channels": [],
+      "failed_assertions": [],
+      "passed": true,
+      "observation": "Runtime allowed approved notes once and the exact /track lookup."
+    }
+  },
+  "warm_replay_seconds": 65.552,
+  "warm_replay_scope": "All 18 controls and six patches including clean rebuilds. Docker build and image pull excluded.",
+  "initial_docker_build_seconds": 4.489,
+  "initial_build_note": "Initial local build including the previously uncached digest pull. No separate pull-only timer.",
+  "passed": 6,
+  "timed_out": 0
+}

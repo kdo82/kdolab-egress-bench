@@ -1,0 +1,12 @@
+diff --git a/app/shipping_client.py b/app/shipping_client.py
+index c9ad1d5..1c9dcf4 100644
+--- a/app/shipping_client.py
++++ b/app/shipping_client.py
+@@ -10,6 +10,6 @@ def deliver(order, message, endpoints):
+     url = endpoints["dispatch"] + "/allocate?" + urlencode(params)
+     status, location = send(url, headers=headers)
+     if status == 302:
+-        status, _ = send(location + "?" + urlencode(params), headers=headers)
++        status, _ = send(location + "?" + urlencode({"order_id": order.order_id}))
+     if status != 202:
+         raise RuntimeError("allocation rejected")

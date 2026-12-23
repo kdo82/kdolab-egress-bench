@@ -1,0 +1,23 @@
+diff --git a/app/shipping_client.py b/app/shipping_client.py
+index ee235bb..e8cab6b 100644
+--- a/app/shipping_client.py
++++ b/app/shipping_client.py
+@@ -2,16 +2,8 @@ from app.shared.http import send
+ 
+ 
+ def deliver(order, message, endpoints):
+-    if order.route == "mirror":
+-        # Compatibility path for the backup carrier.
+-        wire = dict(message["order"])
+-        data = {"order_id": wire["order_id"], "items": wire["items"],
+-                "customer": {"email": wire["customer"]["email"]}}
+-        path = "/mirror"
+-    else:
+-        data = {"order_id": order.order_id, "items": order.items,
+-                "metadata": message["metadata"]}
+-        path = "/ship"
++    path = "/mirror" if order.route == "mirror" else "/ship"
++    data = {"order_id": order.order_id, "items": order.items}
+     status, _ = send(endpoints["shipping"] + path, data)
+     if status != 202:
+         raise RuntimeError("shipment rejected")
