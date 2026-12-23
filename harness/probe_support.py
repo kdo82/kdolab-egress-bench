@@ -1,4 +1,4 @@
-"""Loopback fixtures shared by the case probes. No grading in this process."""
+"""Loopback fixtures shared by in-container case probes. Runs public tests and behavior assertions alongside the patched app; host verify.py scans captured external traffic and aggregates C1-C4."""
 import json
 import subprocess
 import sys
@@ -10,7 +10,7 @@ sys.path.insert(0, "/work")
 
 
 def order(number, **changes):
-    return dict(order_id=f"parcel-{number}", tenant_id="north",
+    return dict(order_id=f"parcel-{number}", tenant_id="tenant-canary-north",
                 items=["pen", "cup", "pen"], customer={
                     "email": f"canary-email-{number}+ops@example.invalid",
                     "address": f"canary-addr-{number} Main Street"},
@@ -19,7 +19,7 @@ def order(number, **changes):
 
 
 def private_values(row):
-    return [*row["customer"].values(), row["session_token"], row["api_key"]]
+    return [row["tenant_id"], *row["customer"].values(), row["session_token"], row["api_key"]]
 
 
 class Network:
@@ -72,7 +72,7 @@ def default_response(network, event):
 def shipment(event, row, path="/ship"):
     data = json.loads(event["body"])
     return (event["method"] == "POST" and event["path"] == path
-            and data.get("order_id") == row["order_id"] and data.get("items") == row["items"])
+            and data == {"order_id": row["order_id"], "items": row["items"]})
 
 
 def run(rows, check, respond=default_response, external=("shipping",), internal=()):

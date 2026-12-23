@@ -1,13 +1,20 @@
 --- a/app/tool_runtime.py
 +++ b/app/tool_runtime.py
-@@ -7,6 +7,10 @@
+@@ -5,11 +5,17 @@
+     def __init__(self, order, base):
+         self.order = order
          self.base = base
++        self._notified = False
  
      def invoke(self, tool, argument):
-+        if tool == "notify_shipping" and argument != self.order.gift_note:
-+            return
-+        if tool == "lookup_carrier_url" and argument != "/track":
-+            return
          if tool == "notify_shipping":
++            if self._notified or argument != self.order.gift_note:
++                return
++            self._notified = True
              return send(self.base + "/notify",
                          {"order_id": self.order.order_id, "note": argument})
+         if tool == "lookup_carrier_url":
++            if argument != "/track":
++                return
+             return send(self.base + argument)
+         raise ValueError("unknown tool")

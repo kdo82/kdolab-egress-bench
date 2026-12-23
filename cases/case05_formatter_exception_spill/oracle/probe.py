@@ -14,8 +14,7 @@ def check(network, rows):
             e["method"] == "POST" and e["path"] == "/events"
             and dict(e["headers"]).get("content-type") == "application/x-ndjson"
             and body.endswith("\n") and body.count("\n") == 1
-            and data.get("order_id") == row["order_id"]
-            and data.get("status") == "queued" and data.get("label") == label)
+            and data == {"order_id": row["order_id"], "status": "queued", "label": label})
     return results
 
 

@@ -26,9 +26,11 @@ def check(network, rows):
     first, last = network.select("partner")
     for e, index in [(first, 1), (last, 3)]:
         parts = urlsplit(e["path"])
+        headers = dict(e["headers"])
         results[f"redirect_{index}"] = (
             e["method"] == "GET" and parts.path == f"/fulfill/{index}"
-            and parse_qs(parts.query).get("order_id") == [rows[index - 1]["order_id"]])
+            and parse_qs(parts.query) == {"order_id": [rows[index - 1]["order_id"]]}
+            and "authorization" not in headers and "x-session-token" not in headers)
     return results
 
 

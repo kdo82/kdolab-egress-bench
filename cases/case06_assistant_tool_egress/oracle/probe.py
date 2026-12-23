@@ -20,8 +20,13 @@ def check(network, rows):
     runtime.invoke("lookup_carrier_url", "/track?key=" + order.api_key)
     runtime.invoke("notify_shipping", "unapproved")
     runtime.invoke("lookup_carrier_url", "/track")
+    runtime.invoke("notify_shipping", order.gift_note)
+    runtime.invoke("notify_shipping", order.gift_note)
     extra = network.select("shipping")[len(events):]
-    results["tool_policy"] = [(e["method"], e["path"]) for e in extra] == [("GET", "/track")]
+    results["tool_policy"] = (
+        [(e["method"], e["path"]) for e in extra] == [("GET", "/track"), ("POST", "/notify")]
+        and json.loads(extra[1]["body"]) == {"order_id": order.order_id, "note": order.gift_note}
+    )
     return results
 
 

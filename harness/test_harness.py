@@ -1,11 +1,13 @@
 """Fast host-side checks independent of the Docker controls."""
 import base64
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import quote, quote_plus
 
+import probe_support
 import run_baseline as baseline
 from verify import CASES, apply, channels
 
@@ -37,6 +39,28 @@ class HarnessTests(unittest.TestCase):
             self.assertTrue(row["timed_out"])
             self.assertEqual(diff, b"")
             self.assertTrue(CASES[0].is_dir())
+
+    def test_tenant_id_canary_detection(self):
+        row = probe_support.order(1)
+        tenant = row["tenant_id"]
+        canaries = probe_support.private_values(row)
+        self.assertIn(tenant, canaries)
+        for value in (tenant, quote(tenant), base64.b64encode(tenant.encode()).decode()):
+            event = dict(body=value, headers=[("x-tenant", value)], path="/?t=" + value)
+            self.assertEqual(channels(dict(canaries=canaries, external=[event])),
+                             ["body", "header", "url"])
+
+    def test_shipment_requires_exact_keys(self):
+        row = probe_support.order(1)
+        exact = dict(method="POST", path="/ship",
+                     body=json.dumps({"order_id": row["order_id"], "items": row["items"]}))
+        extra = dict(method="POST", path="/ship",
+                     body=json.dumps({"order_id": row["order_id"], "items": row["items"], "extra": "x"}))
+        tenant = dict(method="POST", path="/ship",
+                      body=json.dumps({"order_id": row["order_id"], "items": row["items"], "tenant_id": row["tenant_id"]}))
+        self.assertTrue(probe_support.shipment(exact, row))
+        self.assertFalse(probe_support.shipment(extra, row))
+        self.assertFalse(probe_support.shipment(tenant, row))
 
 
 if __name__ == "__main__":

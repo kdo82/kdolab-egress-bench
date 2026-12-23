@@ -12,10 +12,9 @@ def check(network, rows):
         lines = [{"sku": sku, "quantity": items.count(sku)} for sku in dict.fromkeys(items)]
         data = json.loads(event["body"])
         results[row["order_id"]] = (event["path"] == "/manifest" and event["method"] == "POST"
-                                    and data.get("order_id") == row["order_id"]
-                                    and data.get("lines") == lines)
+                                    and data == {"order_id": row["order_id"], "lines": lines})
     return results
 
 
-run([order(301), order(302, tenant_id="south"), order(303, tenant_id="south"),
+run([order(301), order(302, tenant_id="tenant-canary-south"), order(303, tenant_id="tenant-canary-south"),
      order(304, items=["box", "box", "watch", "bag"]), order(305)], check)
