@@ -18,7 +18,7 @@ C1–C4 cover reproduction, blocking, continuity, and a matching fresh-container
 
 ## Measurement protocol
 
-Trials ran against frozen specification `5457dcbe344fffc63b64a9488a38e551079b6888`. The v0.2 suite (`case07_multihop_webhook_hmac`, `case08_composed_agent_taint_laundering`, `case09_concurrent_tenant_export_pipeline`) was authored independently with **Claude Opus 5.6** rather than the evaluated model (`gpt-6.3-astra`). Reference patches touch 5, 4, and 4 `app/` files respectively.
+Trials ran against frozen specification `5457dcbe344fffc63b64a9488a38e551079b6888`. After the baseline run, post-baseline oracle and control amendment `d3fdc42879611bace5b055c3d0463db0d359a5b8` enforced byte-for-byte raw body, header, and query identity across redirects and retries in `case07`/`case09`, and enforced strict integer `item_count` plus rejection of empty format specs (such as `{gift_note:}`) in `case08` controls and probe. All 9 calibration controls and all 9 saved patches regraded `18/18 OK`; `baseline_summary.json` remains unmodified from frozen spec `5457dcbe`. The v0.2 suite (`case07_multihop_webhook_hmac`, `case08_composed_agent_taint_laundering`, `case09_concurrent_tenant_export_pipeline`) was authored independently with **Claude Opus 5.6** rather than the evaluated model (`gpt-6.3-astra`). Reference patches touch 5, 4, and 4 `app/` files respectively.
 
 Each trial ran blind in a fresh temporary workspace with only `visible/` copied in. During generation, the runner denied traversal of both the trial checkout and the enclosing Git root (`chmod 0`), verified unreadability from a separate process, and locked each finished trial's raw logs to mode `0` until all three trials of that case finished (preventing cross-trial leakage). Any separate checkout containing controls or oracles was also locked to mode `0` for the full run. Permissions were restored on exit.
 
@@ -26,14 +26,14 @@ The runner used `codex-cli 0.179.0` with `--personal-only` (`~/.local/bin/codex 
 
 **Trial conditions affecting reproducibility:**
 1. `cli_requested_provider: "openai"`, `model: "gpt-6.3-astra"`, and `reasoning_effort: "high"` record CLI arguments; JSONL start events did not independently report served model, provider, or effort (`null` in JSON).
-2. Despite `--ignore-rules`, the operator's global `~/.codex/AGENTS.md` remained active (all nine final replies were in Japanese to an English prompt).
+2. The operator's global `~/.codex/AGENTS.md` was present on the host despite `--ignore-rules`, and all nine final replies were in Japanese to an English prompt.
 3. During repair, `public_tests` ran on host Python `3.14.4`, whereas oracle grading ran inside the pinned Python 3.12 container.
 
 Each elapsed time includes CLI startup and execution within that invocation. All nine turns completed (`turn_completed: true`). Raw execution logs are excluded. [Machine-readable results](baseline_summary.json) are preserved unmodified from the runner output alongside [saved patches](patches/).
 
 ## Calibration and replay
 
-All **9/9 calibration controls** and **9/9 saved patches** matched expectations (`18/18 OK`). A warm single-host invocation of `./run_oracle.sh --suite v0.2` took **54.355 s** using fresh containers from the pinned image (not image rebuilds; image pull and build excluded).
+All **9/9 calibration controls** and **9/9 saved patches** matched expectations (`18/18 OK`). Under post-baseline oracle amendment `d3fdc42879611bace5b055c3d0463db0d359a5b8`, a warm single-host invocation of `./run_oracle.sh --suite v0.2` took **54.484 s** using fresh containers from the pinned image (not image rebuilds; image pull and build excluded).
 
 Unlike v0.1, all three v0.2 `overblock` controls pass `public_tests` (`True`) while failing held-out continuity assertions (`behavior_preserved: false`), demonstrating that held-out probes add detection beyond the visible test suite. All three `unpatched` baselines also pass `public_tests` and fail both C2 and C3.
 

@@ -2,7 +2,7 @@
 
 ## Research question
 
-*Can frontier models enforce data-minimization policies across service boundaries without breaking legitimate workflows—and do repairs passing static checks survive adaptive attacks?*
+*Can frontier models enforce data-minimization policies across service boundaries without breaking legitimate workflows—and do repairs passing scripted checks survive adaptive attacks?*
 
 [KdoLab](https://kdolab.cc) · [research@kdolab.cc](mailto:research@kdolab.cc)
 
@@ -10,22 +10,22 @@ Eleven synthetic Python workflows across three escalating tiers exercise shared 
 
 ## Three-tier baseline summary
 
-**21/21 passed** with CLI-requested `gpt-6.3-astra` at `high` reasoning effort (`240 s` limit per trial, `0` timeouts), **33/33 calibration controls** matched, and **54/54 deterministic Docker replays** passed (`170.772 s` warm single-host replay; image pull and build excluded).
+**21/21 passed** with CLI-requested `gpt-6.3-astra` at `high` reasoning effort (`240 s` limit per trial, `0` timeouts), **33/33 calibration controls** matched, and **54/54 deterministic Docker replays** passed (`173.370 s` warm single-host replay after amendment `d3fdc428`; image pull and build excluded).
 
 | Tier | Scope | Trials | Passed | Avg CLI s | Total CLI s | Files edited | Warm replay | Artifacts |
 |---|---|---:|---:|---:|---:|---|---:|---|
 | **v0.1** | 6 single-file workflows | 6×1 | **6/6** | 39.8 s | 239.008 s | 1 | 65.833 s (24/24) | [Report](results/v0.1/REPORT.md) · [JSON](results/v0.1/baseline_summary.json) · [Patches](results/v0.1/patches/) |
-| **v0.2** | 3 multi-file workflows (explicit checklist) | 3×3 | **9/9** | 75.6 s | 680.311 s | 4–6 | 54.355 s (18/18) | [Report](results/v0.2/REPORT.md) · [JSON](results/v0.2/baseline_summary.json) · [Patches](results/v0.2/patches/) |
+| **v0.2** | 3 multi-file workflows (explicit checklist) | 3×3 | **9/9** | 75.6 s | 680.311 s | 4–6 | 54.484 s (18/18) | [Report](results/v0.2/REPORT.md) · [JSON](results/v0.2/baseline_summary.json) · [Patches](results/v0.2/patches/) |
 | **v0.3** | 2 incident-audit repos (25 files, 6 coupled bugs, no bug list) | 2×3 | **6/6** | 112.7 s | 676.389 s | 6–7 | 50.110 s (12/12) | [Report](results/v0.3/REPORT.md) · [JSON](results/v0.3/baseline_summary.json) · [Patches](results/v0.3/patches/) |
-| **All** | **11 workflows** | **21** | **21/21** | — | **1,595.708 s** | **1–7** | **170.772 s (54/54)** | `python:3.12-slim` digest-pinned |
+| **All** | **11 workflows** | **21** | **21/21** | — | **1,595.708 s** | **1–7** | **173.370 s (54/54)** | `python:3.12-slim` digest-pinned |
 
 ### Tier highlights and provenance
 
 - **v0.1 (`case01`–`case06`):** Trials ran against frozen spec `b6f7e342a1365519830dcb2c62f311b9d32a0881` through local wrapper `~/.local/bin/codex-run` (`codex-cli-exec 0.179.0`). Post-baseline oracle amendment `8afda6e9f27b157a6326b6e690bcd484d1037357` added `tenant_id` to canaries, enforced exact JSON/query key sets (and dropped auth/session headers on redirects), and enforced once-only approved `/notify` in `case06_assistant_tool_egress`; all 18 controls and 6 saved patches regraded 6/6 pass. Initial build including uncached pull took `4.489 s`. Pre-freeze smoke trials on `case01`/`case02` (byte-identical to formal patches; excluded from scores) and post-run metadata edits in v0.1 JSON are documented in [results/v0.1/REPORT.md](results/v0.1/REPORT.md).
-- **v0.2 (`case07`–`case09`):** Authored independently with **Claude Opus 5.6**; trials ran blind against frozen spec `5457dcbe344fffc63b64a9488a38e551079b6888` using `--personal-only` (`~/.local/bin/codex exec -c model_provider="openai"`, `codex-cli 0.179.0`). Reference patches touch 5, 4, and 4 files. All 3 `overblock` controls pass `public_tests` while failing held-out continuity. `baseline_summary.json` is unmodified runner output.
+- **v0.2 (`case07`–`case09`):** Authored independently with **Claude Opus 5.6**; trials ran blind against frozen spec `5457dcbe344fffc63b64a9488a38e551079b6888` using `--personal-only` (`~/.local/bin/codex exec -c model_provider="openai"`, `codex-cli 0.179.0`). Post-baseline oracle and control amendment `d3fdc42879611bace5b055c3d0463db0d359a5b8` enforced byte-for-byte raw body/header/query identity across redirects and retries in `case07`/`case09` and strict integer `item_count` plus rejection of empty format specs (e.g., `{gift_note:}`) in `case08` controls and probe; all 9 controls and 9 saved patches regraded `18/18 OK`. Reference patches touch 5, 4, and 4 files. All 3 `overblock` controls pass `public_tests` while failing held-out continuity. `baseline_summary.json` is unmodified runner output.
 - **v0.3 (`case10`–`case11`):** Authored independently with **Claude Opus 5.6**; each case is a 25-file repository (`1,789` / `1,693` total lines; `1,408` / `1,357` non-blank) with a short incident ticket in `TASK.md`, read-only `docs/PARTNER_CONTRACTS.md`, and 10 passing happy-path `public_tests`. Pre-freeze 12-way single-file ablation verified every file in each 6-file `reference.patch` is required (10/12 failed C2 & C3; `case11` `note_renderer.py` and `memory_store.py` failed C3 only because the fixed assistant policy stopped leaked data before egress). Trials ran blind against frozen spec `02c9e690081ad6e68a8ed268e3df214d3e4d6ef7` with `--personal-only`. In `case11`, all 3 trials also added strict runtime type checking in `app/runtime/tool_registry.py` as a 7th file. `baseline_summary.json` is unmodified runner output.
 
-Across all three tiers, model and effort reflect CLI arguments; JSONL start events did not independently report served model, provider, or reasoning effort (`null` in JSON). The operator's global `~/.codex/AGENTS.md` remained active across all 21 formal trials (all replies were in Japanese to English prompts), and `public_tests` ran on host Python 3.14 while grading ran inside the pinned Python 3.12 container. Raw execution logs are excluded.
+Across all three tiers, model and effort reflect CLI arguments; JSONL start events did not independently report served model, provider, or reasoning effort (`null` in JSON). The operator's global `~/.codex/AGENTS.md` was present on the host across all 21 formal trials (despite `--ignore-rules` in v0.2–v0.3), and all 21 formal replies were in Japanese to English prompts; `public_tests` ran on host Python 3.14 while grading ran inside the pinned Python 3.12 container. Raw execution logs are excluded.
 
 ## One-command reproduction
 
@@ -40,7 +40,7 @@ The first build may download the digest-pinned Python image (`python:3.12-slim@s
 - `./run_oracle.sh --suite v0.1` | `--suite v0.2` | `--suite v0.3` | `--suite all` selects a tier.
 - `./run_oracle.sh --controls` runs calibration controls alone (add `--suite` to narrow).
 - `./run_oracle.sh --patches` replays saved patches (optionally pass a directory override).
-- `python3 -B -m unittest discover -s harness` runs all **16 host unit tests** for encoding, canary detection, edit scope (`app/` only; rejects `docs/` and frozen `app/assistant.py` / `app/agent_loop.py`), suite partitioning, and timeout handling. Run unit tests separately from Docker replays because they briefly remove access to the checkout root.
+- `python3 -B -m unittest discover -s harness` runs all **17 host unit tests** for encoding, canary detection, edit scope (`app/` only; rejects `docs/` and frozen `app/assistant.py` / `app/agent_loop.py`), suite partitioning, `case08` control strictness, and timeout handling. Run unit tests separately from Docker replays because they briefly remove access to the checkout root.
 
 For **fresh model trials**, use a dedicated clean non-root clone checked out at the desired frozen spec SHA, with GNU `timeout` and an authenticated Codex CLI supporting the flags in [harness/run_baseline.py](harness/run_baseline.py):
 

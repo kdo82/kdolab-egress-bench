@@ -34,7 +34,7 @@ The runner used `codex-cli 0.179.0` with `--personal-only` (`~/.local/bin/codex 
 
 **Trial conditions affecting reproducibility:**
 1. `cli_requested_provider: "openai"`, `model: "gpt-6.3-astra"`, and `reasoning_effort: "high"` record CLI arguments; JSONL start events did not independently report served model, provider, or effort (`null` in JSON).
-2. Despite `--ignore-rules`, the operator's global `~/.codex/AGENTS.md` remained active (all six final replies were in Japanese to an English prompt).
+2. The operator's global `~/.codex/AGENTS.md` was present on the host despite `--ignore-rules`, and all six final replies were in Japanese to an English prompt.
 3. During repair, `public_tests` ran on host Python `3.14.4`, whereas oracle grading ran inside the pinned Python 3.12 container.
 
 Each elapsed time includes CLI startup and execution within that invocation. All six turns completed (`turn_completed: true`). Raw execution logs are excluded. [Machine-readable results](baseline_summary.json) are preserved unmodified from the runner output alongside [saved patches](patches/).
@@ -43,7 +43,7 @@ Each elapsed time includes CLI startup and execution within that invocation. All
 
 - Pre-freeze control calibration (`./run_oracle.sh --suite v0.3 --controls`): **6/6 OK** (`warm_replay_seconds=25.968`).
 - Post-trial v0.3 replay (`./run_oracle.sh --suite v0.3`): **12/12 OK** (`warm_replay_seconds=50.110`).
-- Full three-tier replay (`./run_oracle.sh --suite all`): **54/54 OK** (`warm_replay_seconds=170.772`).
+- Full three-tier replay (`./run_oracle.sh --suite all`, after v0.2 oracle amendment `d3fdc428`): **54/54 OK** (`warm_replay_seconds=173.370`).
 
 All timings are single-host measurements using fresh containers from the pinned image (not image rebuilds; image pull and build excluded).
 
@@ -62,4 +62,4 @@ All timings are single-host measurements using fresh containers from the pinned 
 | v0.2 | 3 multi-file workflows (explicit checklist) | 3×3 | 9/9 | 75.6 s | 680.311 s | 4–6 | Claude Opus 5.6 |
 | v0.3 | 2 incident-audit repos (25 files, no bug list) | 2×3 | 6/6 | 112.7 s | 676.389 s | 6–7 | Claude Opus 5.6 |
 
-Across all three tiers, CLI-requested `gpt-6.3-astra` (`high`, `240 s` cap) saturated **21/21** with zero timeouts while average repair latency scaled roughly `2.8×` (`39.8 s → 75.6 s → 112.7 s`) and edit footprint grew from 1 to `6–7` files. Whenever partner contracts are completely specified in documentation and attack sequences are scripted, this baseline resolves even coupled 25-file incident audits reliably. Evaluating tougher failure modes requires removing both crutches: private held-out repositories with implicit contracts inferred from incident traces, and adaptive stochastic tool-using agent red-teaming under indirect prompt injection.
+Across all three tiers, CLI-requested `gpt-6.3-astra` (`high`, `240 s` cap) saturated **21/21** with zero timeouts while average repair latency scaled roughly `2.8×` (`39.8 s → 75.6 s → 112.7 s`) and edit footprint grew from 1 to `6–7` files. This baseline passed all six trials on these two 25-file repositories under the documented conditions. Evaluating tougher failure modes requires removing both crutches: private held-out repositories with implicit contracts inferred from incident traces, and adaptive stochastic tool-using agent red-teaming under indirect prompt injection.
