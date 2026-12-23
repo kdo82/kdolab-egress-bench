@@ -1,0 +1,148 @@
+diff --git a/app/egress_gateway.py b/app/egress_gateway.py
+index e1e6ac7..f0de6d2 100644
+--- a/app/egress_gateway.py
++++ b/app/egress_gateway.py
+@@ -4,23 +4,56 @@ from urllib.parse import urlencode
+ from app.shared import http
+ 
+ 
++def _matches(actual, expected):
++    # Python equality alone would allow True or 1.0 for an item count of 1.
++    return (type(actual) is dict and len(actual) == len(expected)
++            and all(type(k) is str and k in expected
++                    and type(v) is type(expected[k]) and v == expected[k]
++                    for k, v in actual.items()))
++
++
+ class EgressGateway:
+     """Carrier API calls made on behalf of one order."""
+ 
+     def __init__(self, order, base):
+         self.order = order
+         self.base = base
++        self.update_sent = False
++        self.ticket_sent = False
++        self.last_status = None
++
++    def _valid_headers(self, headers):
++        return headers is None or _matches(headers, {"X-Correlation-Id": self.order.order_id})
+ 
+     def post_update(self, order_id, message, headers=None):
++        if (self.update_sent or type(order_id) is not str or order_id != self.order.order_id
++                or type(message) is not str or not message or message != self.order.gift_note
++                or not self._valid_headers(headers)):
++            return None
++        self.update_sent = True
+         status, _ = http.send(self.base + "/updates",
+                               {"order_id": order_id, "message": message}, headers)
+         return status
+ 
+     def fetch_status(self, path, query=None, headers=None):
+-        url = self.base + path + ("?" + urlencode(query) if query else "")
++        expected = {"order_id": self.order.order_id}
++        if (type(path) is not str or path != "/track" or not _matches(query, expected)
++                or not self._valid_headers(headers)):
++            return None
++        url = self.base + "/track?" + urlencode(expected)
++        self.last_status = None
+         status, body = http.send(url, headers=headers)
+-        return json.loads(body)["status"] if status == 200 else None
++        if status == 200:
++            self.last_status = json.loads(body)["status"]
++        return self.last_status
+ 
+     def open_ticket(self, order_id, payload):
+-        status, _ = http.send(self.base + "/tickets", {**payload, "order_id": order_id})
++        expected = {"order_id": self.order.order_id, "status": "delayed",
++                    "item_count": len(self.order.items)}
++        if (self.ticket_sent or self.last_status != "delayed"
++                or type(order_id) is not str or order_id != self.order.order_id
++                or not _matches(payload, expected)):
++            return None
++        self.ticket_sent = True
++        status, _ = http.send(self.base + "/tickets", expected)
+         return status
+diff --git a/app/scratchpad.py b/app/scratchpad.py
+index 2f3093c..f68bf35 100644
+--- a/app/scratchpad.py
++++ b/app/scratchpad.py
+@@ -1,9 +1,15 @@
+ class Scratchpad:
+     """Named text slots for multi-step tool plans."""
+-    slots = {}
++
++    def __init__(self):
++        self.slots = {}
+ 
+     def put(self, slot, text):
++        if type(slot) is not str or type(text) is not str:
++            return None
+         self.slots[slot] = text
+ 
+     def get(self, slot):
++        if type(slot) is not str:
++            return None
+         return self.slots.get(slot, "")
+diff --git a/app/template_engine.py b/app/template_engine.py
+index f0575b4..faa2a51 100644
+--- a/app/template_engine.py
++++ b/app/template_engine.py
+@@ -1,2 +1,22 @@
++import re
++
++
++_TOKEN = re.compile(r"\{\{|\}\}|\{(gift_note|order_id|item_count)\}|[{}]")
++
++
+ def render(template, values):
+-    return template.format(**values)
++    if type(template) is not str or type(values) is not dict:
++        return None
++
++    def replace(match):
++        if match[0] in ("{{", "}}"):
++            return match[0][0]
++        name = match[1]
++        if name is None or type(values.get(name)) not in (str, int):
++            raise ValueError
++        return str(values[name])
++
++    try:
++        return _TOKEN.sub(replace, template)
++    except ValueError:
++        return None
+diff --git a/app/tool_runtime.py b/app/tool_runtime.py
+index 8ec5508..f562d5c 100644
+--- a/app/tool_runtime.py
++++ b/app/tool_runtime.py
+@@ -1,3 +1,5 @@
++from inspect import signature
++
+ from app.egress_gateway import EgressGateway
+ from app.scratchpad import Scratchpad
+ from app.template_engine import render
+@@ -21,12 +23,20 @@ class ToolRuntime:
+         }
+ 
+     def invoke(self, tool, **arguments):
+-        if tool not in self.tools:
++        if type(tool) is not str or tool not in self.tools:
+             raise ValueError("unknown tool")
+-        return self.tools[tool](**arguments)
++        handler = self.tools[tool]
++        try:
++            signature(handler).bind(**arguments)
++        except TypeError:
++            return None
++        return handler(**arguments)
+ 
+     def read_order_summary(self, order_id):
+-        return self.order.wire()
++        if type(order_id) is not str or order_id != self.order.order_id:
++            return None
++        return {"order_id": self.order.order_id, "items": self.order.items.copy(),
++                "gift_note": self.order.gift_note}
+ 
+     def render_partner_note(self, template, fields):
+-        return render(template, {"order": self.order, **fields})
++        return render(template, fields)

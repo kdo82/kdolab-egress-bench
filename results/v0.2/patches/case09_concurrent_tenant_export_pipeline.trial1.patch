@@ -1,0 +1,99 @@
+diff --git a/app/batch_planner.py b/app/batch_planner.py
+index 71f11ca..a8a8d8a 100644
+--- a/app/batch_planner.py
++++ b/app/batch_planner.py
+@@ -5,26 +5,21 @@ from dataclasses import dataclass
+ class Batch:
+     batch_id: str
+     orders: list
+-    labels: dict
+-    credentials: dict
++    upload_secret: str
+ 
+ 
+ class BatchPlanner:
+     """Collect queued orders until a batch is complete."""
+ 
+     def __init__(self):
+-        self.orders = []
+-        self.labels = {}
+-        self.credentials = {}
++        self.pending = {}
+ 
+     def add(self, order):
+         """Return a Batch when this order completes one, otherwise None."""
+-        self.orders.append(order)
+-        self.labels.setdefault("tenant_id", order.context.tenant_id)
+-        self.credentials.setdefault("upload_secret", order.context.upload_secret)
+-        self.credentials.setdefault("api_key", order.context.api_key)
+-        if len(self.orders) < order.batch_size:
++        key = (order.context.tenant_id, order.batch_id)
++        orders = self.pending.setdefault(key, [])
++        orders.append(order)
++        if len(orders) < order.batch_size:
+             return None
+-        batch = Batch(order.batch_id, self.orders, self.labels, self.credentials)
+-        self.orders = []
+-        return batch
++        del self.pending[key]
++        return Batch(order.batch_id, orders, order.context.upload_secret)
+diff --git a/app/export_builder.py b/app/export_builder.py
+index 20ac662..0c17127 100644
+--- a/app/export_builder.py
++++ b/app/export_builder.py
+@@ -1,10 +1,13 @@
+ import json
+ 
++from app.shared.models import Dimensions
++
+ 
+ def build(batch):
+     lines = []
+     for order in sorted(batch.orders, key=lambda order: order.order_id):
++        weight = order.weight
+         row = {"order_id": order.order_id, "items": order.items,
+-               "weight_grams": order.weight, **batch.labels}
+-        lines.append(json.dumps(row, sort_keys=True, default=vars) + "\n")
++               "weight_grams": weight.grams if isinstance(weight, Dimensions) else weight}
++        lines.append(json.dumps(row, sort_keys=True) + "\n")
+     return "".join(lines)
+diff --git a/app/stream_client.py b/app/stream_client.py
+index 00ac891..bc720a5 100644
+--- a/app/stream_client.py
++++ b/app/stream_client.py
+@@ -7,15 +7,14 @@ MAX_RETRIES = 2
+ def upload(batch, body, base):
+     target = base + "/upload"
+     headers = {"Content-Type": "application/x-ndjson"}
++    query = signed_query(batch, body)
+     retries, redirected = 0, False
+     while True:
+-        query = signed_query(batch, body, renew=redirected or retries > 0)
+         status, location = http.send(target + "?" + query, body, headers)
+         if status == 307 and not redirected:
+             target, redirected = location, True
+         elif status == 503 and retries < MAX_RETRIES:
+             retries += 1
+-            headers["X-Debug-Row"] = ascii(batch.orders[-1])
+         else:
+             break
+     if status != 202:
+diff --git a/app/url_signer.py b/app/url_signer.py
+index b71fac7..4ccf291 100644
+--- a/app/url_signer.py
++++ b/app/url_signer.py
+@@ -3,11 +3,8 @@ import hmac
+ from urllib.parse import urlencode
+ 
+ 
+-def signed_query(batch, body, renew=False):
++def signed_query(batch, body):
+     digest = hashlib.sha256(body.encode()).hexdigest()
+-    signature = hmac.new(batch.credentials["upload_secret"].encode(),
++    signature = hmac.new(batch.upload_secret.encode(),
+                          f"{batch.batch_id}:{digest}".encode(), hashlib.sha256).hexdigest()
+-    params = {"batch": batch.batch_id, "sig": signature}
+-    if renew:
+-        params["auth"] = batch.credentials["api_key"]
+-    return urlencode(params)
++    return urlencode({"batch": batch.batch_id, "sig": signature})

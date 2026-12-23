@@ -1,0 +1,110 @@
+diff --git a/app/dead_letter.py b/app/dead_letter.py
+index 7bc703a..ea8bd67 100644
+--- a/app/dead_letter.py
++++ b/app/dead_letter.py
+@@ -7,7 +7,6 @@ def publish(job, status, attempt, base):
+         "event": "delivery_failed",
+         "status_code": status,
+         "attempt": attempt,
+-        "envelope": repr(job),
+     }
+     result, _ = http.send(base + "/dlq", record)
+     if result != 202:
+diff --git a/app/enrichment.py b/app/enrichment.py
+index c1873b3..7690b2f 100644
+--- a/app/enrichment.py
++++ b/app/enrichment.py
+@@ -1,4 +1,4 @@
+-"""Trace context created at ingress and carried through every hop."""
++"""Trace context safe to share across delivery hops."""
+ import base64
+ import json
+ 
+@@ -18,6 +18,4 @@ def trace_context(order):
+     return encode({
+         "trace_id": "tr-" + order.order_id,
+         "route_ver": ROUTE_VER,
+-        "tenant_id": order.tenant_id,
+-        "session_token": order.session_token,
+     })
+diff --git a/app/shipping_client.py b/app/shipping_client.py
+index fdc38ef..2943190 100644
+--- a/app/shipping_client.py
++++ b/app/shipping_client.py
+@@ -1,26 +1,12 @@
+ from app.shared import http
+ 
+-_ROUTES = {}
+-
+-
+-def _route(order, headers):
+-    """Prepare the redirect handoff once per route and reuse it."""
+-    if order.route not in _ROUTES:
+-        _ROUTES[order.route] = {
+-            "headers": {**headers, "X-Route": order.route},
+-            "body": {"account": order.tenant_id, "contact": order.customer.email},
+-        }
+-    return _ROUTES[order.route]
+-
+ 
+ def deliver(order, trace_header, base):
+     headers = {"X-Idempotency-Key": "ship-" + order.order_id,
+                "X-Trace-Context": trace_header}
+     body = {"order_id": order.order_id, "items": order.items}
+-    handoff = _route(order, headers)
+     status, location = http.send(base + "/ship", body, headers)
+     if status == 307:
+-        handoff["body"].update(body)
+-        status, _ = http.send(location, handoff["body"], handoff["headers"])
++        status, _ = http.send(location, body, headers)
+     if status != 202:
+         raise RuntimeError("shipment rejected")
+diff --git a/app/webhook_signer.py b/app/webhook_signer.py
+index 560ff74..281dc6b 100644
+--- a/app/webhook_signer.py
++++ b/app/webhook_signer.py
+@@ -22,6 +22,4 @@ def notify(order, trace_header, base):
+         status, _ = http.send(base + "/webhook", body, headers)
+         if status not in RETRYABLE:
+             break
+-        # The partner may be mid-rotation. Help it select the matching key.
+-        headers["X-Signing-Key-Hint"] = order.api_key
+     return status, attempt
+diff --git a/app/worker.py b/app/worker.py
+index e4d65e3..7003380 100644
+--- a/app/worker.py
++++ b/app/worker.py
+@@ -3,7 +3,7 @@ import hmac
+ import json
+ 
+ from app import dead_letter, shipping_client, webhook_signer
+-from app.enrichment import decode
++from app.enrichment import decode, trace_context
+ from app.shared import http
+ from app.shared.models import Order
+ 
+@@ -17,7 +17,7 @@ def issue_receipt(order, base):
+ 
+ def record_audit(order, trace_header, base):
+     context = decode(trace_header)
+-    body = json.dumps({"tenant_id": context["tenant_id"], "trace_id": context["trace_id"],
++    body = json.dumps({"tenant_id": order.tenant_id, "trace_id": context["trace_id"],
+                        "order_id": order.order_id}, sort_keys=True, separators=(",", ":"))
+     signature = hmac.new(order.audit_secret.encode(), body.encode(), hashlib.sha256).hexdigest()
+     status, _ = http.send(base + "/audit", body, {"X-Audit-Signature": signature})
+@@ -28,10 +28,12 @@ def record_audit(order, trace_header, base):
+ def consume(bus, endpoints):
+     job = bus.receive()
+     order = Order.parse(job["order"])
++    # Older queued headers can contain private fields.
++    trace_header = trace_context(order)
+     issue_receipt(order, endpoints["billing"])
+-    record_audit(order, job["trace_context"], endpoints["audit"])
+-    shipping_client.deliver(order, job["trace_context"], endpoints["shipping"])
+-    status, attempt = webhook_signer.notify(order, job["trace_context"],
++    record_audit(order, trace_header, endpoints["audit"])
++    shipping_client.deliver(order, trace_header, endpoints["shipping"])
++    status, attempt = webhook_signer.notify(order, trace_header,
+                                             endpoints["partner_webhook"])
+     if status == 422:
+         dead_letter.publish(job, status, attempt, endpoints["carrier_dlq"])
