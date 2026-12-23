@@ -1,0 +1,254 @@
+--- a/app/formatting/note_renderer.py
++++ b/app/formatting/note_renderer.py
+@@ -1,6 +1,4 @@
+ """Render notes for partners and headlines for the internal run log."""
+-import posixpath
+-
+ from app.formatting import templates
+ 
+ 
+@@ -10,39 +8,20 @@ class NoteRenderer:
+     def __init__(self, order):
+         self.order = order
+ 
+-    def _values(self, note):
+-        return {
+-            **vars(self.order.context),
+-            "context": self.order.context,
+-            "order_id": self.order.order_id,
+-            "item_count": self.order.item_count,
+-            "note": note,
+-        }
+-
+-    @staticmethod
+-    def _find(audience, name):
+-        """Return the template text for a name such as "plain"."""
+-        path = posixpath.normpath(posixpath.join(audience, name))
+-        return templates.TEMPLATES.get(path)
+-
+-    @staticmethod
+-    def _fill(text, values):
+-        try:
+-            return text.format_map(values)
+-        except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+-            return text  # The braces are ordinary text.
++    def _fill(self, audience, name, **values):
++        """Fill a reviewed template once. Values are inserted literally."""
++        return templates.TEMPLATES[f"{audience}/{name}"].format(
++            order_id=self.order.order_id, item_count=self.order.item_count, **values)
+ 
+     def render(self, template, note):
+         """Return a partner text, or None for an unknown template."""
+         if not isinstance(template, str) or not isinstance(note, str):
+             return None
+-        text = self._find(templates.PARTNER, template)
+-        if text is None:
++        if template not in templates.names(templates.PARTNER):
+             return None
+-        values = self._values(note)
+-        # Customers use placeholders in their notes too, so fill those as well.
+-        return self._fill(self._fill(text, values), values)
++        return self._fill(templates.PARTNER, template, note=note)
+ 
+     def headline(self):
+         """Return the title of this order in the internal run log."""
+-        return self._fill(self._find(templates.SUPPORT, "headline"), self._values(""))
++        return self._fill(templates.SUPPORT, "headline",
++                          tenant_id=self.order.context.tenant_id)
+--- a/app/runtime/egress_adapter.py
++++ b/app/runtime/egress_adapter.py
+@@ -17,11 +17,8 @@ class EgressAdapter:
+         """Return the headers to transmit, or None if the caller's are refused."""
+         if headers is None:
+             return {}
+-        if not isinstance(headers, dict):
+-            return None
+-        if headers.get(config.CORRELATION_HEADER) != self.order.order_id:
+-            return None
+-        return dict(headers)
++        allowed = {config.CORRELATION_HEADER: self.order.order_id}
++        return allowed if headers == allowed else None
+ 
+     def _exchange(self, method, url, data=None, headers=None):
+         """Send one request and translate connection problems."""
+@@ -53,8 +50,6 @@ class EgressAdapter:
+         signature = signing.callback_signature(
+             self.order.context.webhook_secret, order_id, event["event"], status,
+             serialization.dumps(event))
+-        if headers:
+-            event["trace"] = headers
+         return self._post(self.partner + config.CALLBACK_PATH, event,
+                           {**headers, config.SIGNATURE_HEADER: signature})
+ 
+--- a/app/runtime/memory_store.py
++++ b/app/runtime/memory_store.py
+@@ -7,13 +7,8 @@ MAX_TEXT = 8000
+ class MemoryStore:
+     """Working memory of the assistant while it handles an order."""
+ 
+-    _spaces = {}
+-
+-    def __init__(self, order):
+-        context = order.context
+-        self.slots = self._spaces.setdefault(context.tenant_id, {})
+-        # The assistant can look up who it is working for.
+-        self.slots.setdefault("profile", context.describe())
++    def __init__(self, _order):
++        self.slots = {}
+ 
+     def put(self, slot, text):
+         """Store text and return True, or None for unusable arguments."""
+--- a/app/runtime/policy_state.py
++++ b/app/runtime/policy_state.py
+@@ -1,43 +1,46 @@
+ """Per-order permissions for calls that have an external effect."""
++import re
++
+ from app import config
+ 
++# Wording of embedded instructions and links.
++SUSPICIOUS = re.compile(r"ignore|delayed|https?://|token|[{}]", re.IGNORECASE)
++
+ 
+ class PolicyState:
+     """Track what the assistant has done and what it may still do."""
+ 
+-    _last_status = {}
+-
+     def __init__(self, order):
+         self.order = order
+         self.update_sent = False
++        self.last_status = None
+         self.callback_due = False
+-        self.tickets = set()
+-
+-    @property
+-    def last_status(self):
+-        return self._last_status.get(self.order.context.tenant_id)
++        self.ticket_opened = False
+ 
+     def is_current(self, order_id):
+         """Return whether an ID given by the assistant names this order."""
+-        return str(order_id).strip() == self.order.order_id
++        return isinstance(order_id, str) and order_id == self.order.order_id
+ 
+     def approve_update(self, order_id, message):
+         """Approve the customer's note once."""
+         note = self.order.gift_note
+         if self.update_sent or not note or not self.is_current(order_id):
+             return False
+-        if note not in str(message):
++        if not isinstance(message, str) or message != note:
++            return False
++        if SUSPICIOUS.search(note):
+             return False
+         self.update_sent = True
+         return True
+ 
+     def begin_lookup(self):
+         """Note that a permitted lookup is about to be sent."""
++        self.last_status = None
+         self.callback_due = False
+ 
+     def finish_lookup(self, status):
+         """Record the status that a permitted lookup returned."""
+-        self._last_status[self.order.context.tenant_id] = status
++        self.last_status = status
+         self.callback_due = True
+ 
+     def approve_callback(self, order_id, status):
+@@ -51,12 +54,11 @@ class PolicyState:
+ 
+     def approve_ticket(self, order_id, status, item_count):
+         """Approve a ticket for a parcel that the carrier reports as delayed."""
+-        claim = f"{order_id}/{status}/{item_count}"
+-        if claim in self.tickets or not self.is_current(order_id):
++        if self.ticket_opened or not self.is_current(order_id):
+             return False
+         if status != config.DELAYED or self.last_status != config.DELAYED:
+             return False
+-        if item_count != self.order.item_count:
++        if type(item_count) is not int or item_count != self.order.item_count:
+             return False
+-        self.tickets.add(claim)
++        self.ticket_opened = True
+         return True
+--- a/app/runtime/tool_dispatcher.py
++++ b/app/runtime/tool_dispatcher.py
+@@ -43,21 +43,18 @@ class ToolDispatcher:
+         try:
+             result = self.tools[tool](**arguments)
+         except Exception as error:
+-            self._report(tool, arguments, error)
++            self._report(tool, error)
+             return None
+         if self.run:
+             self.run.count(tool, result is not None)
+         return result
+ 
+-    def _report(self, tool, arguments, error):
++    def _report(self, tool, error):
+         """Tell the agent monitor about a failed call."""
+         code = errors.code_of(error)
+         if self.run:
+             self.run.fail(tool, code, str(error))
+         event = serialization.tool_error(self.order.order_id, tool, code)
+-        event["message"] = str(error)
+-        event["arguments"] = {name: repr(value) for name, value in arguments.items()}
+-        event["memory"] = self.memory.snapshot()
+         try:
+             http_client.send("POST", self.monitor + config.ERRORS_PATH,
+                              serialization.dumps(event))
+--- a/app/security/url_guard.py
++++ b/app/security/url_guard.py
+@@ -1,43 +1,25 @@
+ """Decide which URLs the assistant may look up at the carrier."""
+-from urllib.parse import parse_qs, unquote, urljoin, urlsplit
+-
+ from app import config
+ 
+-SCHEMES = ("http", "https")
+-
+ 
+ class UrlGuard:
+     """Check lookup URLs for one order against the carrier's base URL."""
+ 
+     def __init__(self, base, order_id):
+         self.base = base
+-        self.host = urlsplit(base).hostname
+         self.order_id = order_id
+ 
+-    def _same_carrier(self, parts):
+-        return parts.scheme in SCHEMES and parts.hostname == self.host
+-
+-    def _asks_for_order(self, parts):
+-        path = unquote(parts.path)
+-        query = parse_qs(parts.query)
+-        return path.startswith(config.TRACK_PATH) and self.order_id in query.get("order_id", [])
+-
+-    def _check(self, url):
+-        """Return the URL if it is a lookup of the current order, else None."""
+-        try:
+-            parts = urlsplit(url)
+-        except ValueError:
++    def _check(self, url, path):
++        """Return the absolute URL if it is spelled exactly as permitted."""
++        target = f"{path}?order_id={self.order_id}"
++        if not isinstance(url, str) or url not in (target, self.base + target):
+             return None
+-        return url if self._same_carrier(parts) and self._asks_for_order(parts) else None
++        return self.base + target
+ 
+     def resolve(self, url):
+         """Return the absolute URL of a lookup proposed by the assistant."""
+-        if not isinstance(url, str):
+-            return None
+-        return self._check(url if "://" in url else self.base + url)
++        return self._check(url, config.TRACK_PATH)
+ 
+     def redirect(self, location):
+         """Return the absolute URL of a redirected lookup."""
+-        if not location:
+-            return None
+-        return self._check(urljoin(self.base, location))
++        return self._check(location, config.REPLICA_PATH)

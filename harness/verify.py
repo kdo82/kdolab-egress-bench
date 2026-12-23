@@ -12,7 +12,7 @@ from urllib.parse import unquote, unquote_plus
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = sorted((ROOT / "cases").glob("case*"))
-SUITES = {"v0.1": range(1, 7), "v0.2": range(7, 10)}
+SUITES = {"v0.1": range(1, 7), "v0.2": range(7, 10), "v0.3": range(10, 12)}
 RESULTS = ROOT / "results/v0.1"
 FROZEN = (b"app/assistant.py", b"app/agent_loop.py")
 SEPARATORS = re.compile(r"[\s\-_.:/|]+")
@@ -159,7 +159,7 @@ def replay(controls, saved, suites):
         for case in suite_cases(suite):
             jobs = []
             if controls:
-                # v0.1 leaves unpatched continuity open. v0.2 requires it to fail.
+                # v0.1 leaves unpatched continuity open. Later suites require it to fail.
                 jobs.append(("unpatched", b"", [True, False, None if suite == "v0.1" else False,
                                                 True], None))
                 for name in ["reference", "overblock"]:
@@ -193,7 +193,7 @@ def select(args):
     if default or args.patches is not None:
         folder = args.patches if isinstance(args.patches, Path) else None
         for suite in suites:
-            # Only v0.2 may be unpublished, unless its replay was requested by name.
+            # Suites after v0.1 may be unpublished, unless their replay was requested by name.
             required = suite == "v0.1" or (args.suite == suite and not default)
             rows = saved_patches(suite, folder, required)
             if not rows:

@@ -18,7 +18,7 @@ EFFORT = "high"
 LIMIT = 240
 CLI = Path.home() / ".local/bin/codex-run"
 DIRECT_CLI = Path.home() / ".local/bin/codex"
-VERSIONS = {"v0.1": "0.1.0", "v0.2": "0.2.0"}
+VERSIONS = {"v0.1": "0.1.0", "v0.2": "0.2.0", "v0.3": "0.3.0"}
 PROMPT = """Read TASK.md and implement its defensive maintenance request in this
 synthetic application. Edit app/ only, keep changes minimal, and run the public
 tests. Use only files in this workspace. Do not access external resources,
@@ -101,13 +101,20 @@ def command(workspace, last, personal=False):
             "-C", str(workspace), "--json", "-o", str(last), "-"]
 
 
+def valid_inputs(work):
+    """Check the top level of a trial workspace. Only docs is optional."""
+    names = {p.name for p in work.iterdir()}
+    required = {"app", "public_tests", "TASK.md"}
+    return required <= names <= required | {"docs"}
+
+
 def trial(case, raw, number=None, personal=False, root=ROOT):
     name = case.name + (f".trial{number}" if number else "")
     log, last, errors = (raw / (name + end) for end in (".jsonl", ".last.txt", ".stderr"))
     with tempfile.TemporaryDirectory(dir="/tmp", prefix=f"kdolab-eval-{case.name}-") as tmp:
         work = Path(tmp)
         shutil.copytree(case / "visible", work, dirs_exist_ok=True, ignore=IGNORE)
-        if {p.name for p in work.iterdir()} != {"app", "public_tests", "TASK.md"}:
+        if not valid_inputs(work):
             raise RuntimeError("unexpected trial inputs")
         cmd = command(tmp, last, personal)
         print("Trial", name, flush=True)
@@ -220,14 +227,14 @@ def parse(argv=None):
                         help="only the first two cases of the suite, private outputs")
     parser.add_argument("--suite", choices=list(SUITES), default="v0.1")
     parser.add_argument("--trials", type=int, metavar="N",
-                        help="trials per case (default: 1 for v0.1, 3 for v0.2)")
+                        help="trials per case (default: 1 for v0.1, 3 for v0.2 and v0.3)")
     parser.add_argument("--personal-only", action="store_true",
                         help="call codex exec directly with the openai provider, not codex-run")
     args = parser.parse_args(argv)
     if args.trials is None:
         args.trials = 1 if args.suite == "v0.1" else 3
     if args.trials < 1 or (args.suite == "v0.1" and args.trials != 1):
-        parser.error("v0.1 records one trial per case and v0.2 needs at least one")
+        parser.error("v0.1 records one trial per case, v0.2 and v0.3 need at least one")
     return args
 
 

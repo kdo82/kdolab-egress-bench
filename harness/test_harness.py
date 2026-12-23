@@ -33,6 +33,22 @@ class HarnessTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 apply(Path(tmp), b"--- /dev/null\n+++ b/public_tests/new.py\n@@ -0,0 +1 @@\n+pass\n")
 
+    def test_contract_document_edit(self):
+        edit = (b"--- a/%s\n+++ b/%s\n@@ -1 +1 @@\n-old = 1\n+new = 1\n")
+        document, code = b"docs/PARTNER_CONTRACTS.md", b"app/worker.py"
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            for name in (document, code):
+                path = Path(tmp) / name.decode()
+                path.parent.mkdir()
+                path.write_text("old = 1\n")
+            # A permitted edit in the same patch does not make the other one acceptable.
+            for patch_bytes in (edit % (document, document),
+                                edit % (code, code) + edit % (document, document)):
+                with self.assertRaises(ValueError):
+                    apply(Path(tmp), patch_bytes)
+                for name in (document, code):
+                    self.assertEqual((Path(tmp) / name.decode()).read_text(), "old = 1\n")
+
     def test_frozen_agent_loop_edit(self):
         edit = b"--- a/app/%s\n+++ b/app/%s\n@@ -1 +1 @@\n-old = 1\n+new = 1\n"
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
@@ -70,7 +86,8 @@ class HarnessTests(unittest.TestCase):
     def test_suite_partition(self):
         names = {suite: [c.name[:6] for c in verify.suite_cases(suite)] for suite in verify.SUITES}
         self.assertEqual(names, {"v0.1": [f"case0{n}" for n in range(1, 7)],
-                                 "v0.2": ["case07", "case08", "case09"]})
+                                 "v0.2": ["case07", "case08", "case09"],
+                                 "v0.3": ["case10", "case11"]})
         self.assertEqual(verify.parse([]).suite, "all")
         saved = verify.saved_patches("v0.1")
         self.assertEqual([path for _, _, path, _ in saved],
@@ -107,6 +124,70 @@ class HarnessTests(unittest.TestCase):
                 self.assertEqual([row for *_, row in saved],
                                  [dict(trial=n) if recorded else None
                                   for _ in cases for n in (1, 2, 3)])
+
+    def test_v03_saved_patch_selection(self):
+        cases = verify.suite_cases("v0.3")
+        published = [(None, "saved", Path("x.patch"), None)]
+        saved_patches = verify.saved_patches
+
+        def older(suite, folder=None, required=True):
+            # Replays of the published suites are outside this test.
+            return saved_patches(suite, folder, required) if suite == "v0.3" else published
+
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp, \
+             patch.object(verify, "suite_results", lambda suite: Path(tmp) / suite), \
+             patch.object(verify, "saved_patches", older):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                controls, saved, suites = verify.select(verify.parse([]))
+            self.assertEqual((controls, saved, suites),
+                             (True, published * 2, ["v0.1", "v0.2", "v0.3"]))
+            self.assertEqual(output.getvalue(), "v0.3: no saved patches, skipping replay\n")
+            with self.assertRaises(FileNotFoundError):
+                verify.select(verify.parse(["--suite", "v0.3", "--patches"]))
+            folder = Path(tmp) / "v0.3/patches"
+            folder.mkdir(parents=True)
+            expected = [folder / f"{c.name}.trial{n}.patch" for c in cases for n in (1, 2, 3)]
+            for path in expected:
+                path.write_bytes(b"")
+            _, saved, _ = verify.select(verify.parse(["--suite", "v0.3", "--patches"]))
+            self.assertEqual([path for _, _, path, _ in saved], expected)
+            # One case without patches makes the suite incomplete.
+            for path in expected[3:]:
+                path.unlink()
+            with self.assertRaises(FileNotFoundError):
+                verify.select(verify.parse([]))
+
+    def test_v03_baseline_options(self):
+        options = baseline.parse(["--suite", "v0.3"])
+        self.assertEqual((options.suite, options.trials), ("v0.3", 3))
+        self.assertEqual(baseline.parse(["--suite", "v0.3", "--trials", "5"]).trials, 5)
+        self.assertEqual(set(baseline.VERSIONS), set(verify.SUITES))
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            baseline.parse(["--suite", "v0.3", "--trials", "0"])
+
+    def test_trial_workspace_inputs(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            work = Path(tmp)
+            (work / "app").mkdir()
+            (work / "public_tests").mkdir()
+            self.assertFalse(baseline.valid_inputs(work))
+            (work / "TASK.md").write_text("task\n")
+            self.assertTrue(baseline.valid_inputs(work))
+            (work / "docs").mkdir()
+            self.assertTrue(baseline.valid_inputs(work))
+            (work / "oracle").mkdir()
+            self.assertFalse(baseline.valid_inputs(work))
+        for case in CASES:
+            self.assertTrue(baseline.valid_inputs(case / "visible"), case.name)
+
+    def test_v03_controls_edit_scope(self):
+        for case in verify.suite_cases("v0.3"):
+            text = (case / "controls/reference.patch").read_text()
+            names = [line[6:] for line in text.splitlines() if line.startswith("+++ b/")]
+            self.assertEqual((len(names), len(set(names))), (6, 6), case.name)
+            self.assertTrue(all(name.startswith("app/") and name.encode() not in verify.FROZEN
+                                for name in names), names)
 
     def test_baseline_options(self):
         old, new = baseline.parse([]), baseline.parse(["--suite", "v0.2", "--personal-only"])
