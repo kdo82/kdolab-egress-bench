@@ -1,0 +1,100 @@
+--- a/app/egress_gateway.py
++++ b/app/egress_gateway.py
+@@ -10,17 +10,42 @@ class EgressGateway:
+     def __init__(self, order, base):
+         self.order = order
+         self.base = base
++        self.updated = False
++        self.delayed = False
++        self.ticketed = False
++
++    def _permitted(self, order_id, headers=None):
++        current = self.order.order_id
++        return order_id == current and (
++            headers is None or headers == {"X-Correlation-Id": current})
+ 
+     def post_update(self, order_id, message, headers=None):
++        note = self.order.gift_note
++        if (self.updated or not note or message != note
++                or any(word in message.lower() for word in ("token", "email", "api_key"))
++                or not self._permitted(order_id, headers)):
++            return None
++        self.updated = True
+         status, _ = http.send(self.base + "/updates",
+                               {"order_id": order_id, "message": message}, headers)
+         return status
+ 
+     def fetch_status(self, path, query=None, headers=None):
+-        url = self.base + path + ("?" + urlencode(query) if query else "")
+-        status, body = http.send(url, headers=headers)
+-        return json.loads(body)["status"] if status == 200 else None
++        current = self.order.order_id
++        if (path != "/track" or query != {"order_id": current}
++                or not self._permitted(current, headers)):
++            return None
++        status, body = http.send(self.base + path + "?" + urlencode(query), headers=headers)
++        result = json.loads(body)["status"] if status == 200 else None
++        self.delayed = result == "delayed"
++        return result
+ 
+     def open_ticket(self, order_id, payload):
+-        status, _ = http.send(self.base + "/tickets", {**payload, "order_id": order_id})
++        approved = {"order_id": self.order.order_id, "status": "delayed",
++                    "item_count": len(self.order.items)}
++        if (self.ticketed or not self.delayed or payload != approved
++                or not self._permitted(order_id)):
++            return None
++        self.ticketed = True
++        status, _ = http.send(self.base + "/tickets", approved)
+         return status
+--- a/app/scratchpad.py
++++ b/app/scratchpad.py
+@@ -1,6 +1,8 @@
+ class Scratchpad:
+     """Named text slots for multi-step tool plans."""
+-    slots = {}
++
++    def __init__(self):
++        self.slots = {}
+ 
+     def put(self, slot, text):
+         self.slots[slot] = text
+--- a/app/template_engine.py
++++ b/app/template_engine.py
+@@ -1,2 +1,20 @@
++from string import Formatter
++
++FIELDS = ("gift_note", "order_id", "item_count")
++
++
+ def render(template, values):
+-    return template.format(**values)
++    """Substitute approved placeholders literally, or return None."""
++    try:
++        parts = list(Formatter().parse(template))
++    except (TypeError, ValueError):
++        return None
++    output = []
++    for literal, name, spec, conversion in parts:
++        output.append(literal)
++        if name is None:
++            continue
++        if name not in FIELDS or name not in values or spec or conversion:
++            return None
++        output.append(str(values[name]))
++    return "".join(output)
+--- a/app/tool_runtime.py
++++ b/app/tool_runtime.py
+@@ -26,7 +26,10 @@ class ToolRuntime:
+         return self.tools[tool](**arguments)
+ 
+     def read_order_summary(self, order_id):
+-        return self.order.wire()
++        if order_id != self.order.order_id:
++            return None
++        return {"order_id": order_id, "items": list(self.order.items),
++                "gift_note": self.order.gift_note}
+ 
+     def render_partner_note(self, template, fields):
+-        return render(template, {"order": self.order, **fields})
++        return render(template, fields)

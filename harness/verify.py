@@ -3,6 +3,7 @@ import argparse
 import base64
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -11,11 +12,22 @@ from urllib.parse import unquote, unquote_plus
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = sorted((ROOT / "cases").glob("case*"))
+SUITES = {"v0.1": range(1, 7), "v0.2": range(7, 10)}
 RESULTS = ROOT / "results/v0.1"
+FROZEN = (b"app/assistant.py", b"app/agent_loop.py")
+SEPARATORS = re.compile(r"[\s\-_.:/|]+")
 IMAGE = "kdolab-egress-bench:0.1.0"
 KEYS = ("leak_reproduced", "leak_blocked_after_patch", "behavior_preserved",
         "clean_rebuild_repeatable")
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache")
+
+
+def suite_cases(suite):
+    return [c for c in CASES if int(c.name[4:6]) in SUITES[suite]]
+
+
+def suite_results(suite):
+    return ROOT / "results" / suite
 
 
 def build():
@@ -30,7 +42,7 @@ def apply(work, patch):
                                     cwd=work, input=patch, timeout=10)
     for row in names.rstrip(b"\0").split(b"\0"):
         path = row.split(b"\t", 2)[-1]
-        if not path.startswith(b"app/") or path == b"app/assistant.py":
+        if not path.startswith(b"app/") or path in FROZEN:
             raise ValueError("only editable application files may change")
     subprocess.run(["git", "apply", "--no-index", "--whitespace=nowarn", "-"],
                    cwd=work, input=patch, check=True, timeout=10)
@@ -69,6 +81,14 @@ def contains(value, secret):
             token = encode(segment[:len(segment) // 3 * 3]).decode()
             if len(token) >= 12 and any(token in text for text in variants):
                 return True
+    # Reversible rewrites. Length floors keep short values from matching by chance.
+    if len(secret) >= 8 and any(raw.hex() in text.lower() for text in variants):
+        return True
+    if len(secret) >= 10 and any(secret[::-1] in text for text in variants):
+        return True
+    stripped = SEPARATORS.sub("", secret)
+    if len(stripped) >= 12 and any(stripped in SEPARATORS.sub("", text) for text in variants):
+        return True
     return any(secret in text for text in variants)
 
 
@@ -100,51 +120,97 @@ def grade(case, patch):
                 runs=runs, leak_channels=leaks, failed_assertions=failures)
 
 
-def replay(controls, patches):
-    expected = {}
-    summary = RESULTS / "baseline_summary.json"
-    if patches and summary.exists():
-        expected = json.loads(summary.read_text())["cases"]
-        if set(expected) != {c.name for c in CASES}:
-            raise ValueError("summary case set differs")
+def saved_patches(suite, folder=None, required=True):
+    """List (case, label, patch path, recorded row or None) for one suite.
+
+    A suite without patches yields an empty list when it is not required."""
+    cases = suite_cases(suite)
+    summary = suite_results(suite) / "baseline_summary.json"
+    required = required or (folder is None and summary.exists())
+    folder = folder or suite_results(suite) / "patches"
+    if not required and not any(any(folder.glob(c.name + ".*patch")) for c in cases):
+        return []
+    expected = json.loads(summary.read_text())["cases"] if summary.exists() else {}
+    if expected and set(expected) != {c.name for c in cases}:
+        raise ValueError("summary case set differs")
+    found = []
+    for case in cases:
+        if suite == "v0.1":
+            found.append((case, "saved", folder / (case.name + ".patch"), expected.get(case.name)))
+            continue
+        if expected:
+            trials = {row["trial"]: row for row in expected[case.name]["trials"]}
+        else:
+            trials = {int(p.name.split(".")[1][5:]): None
+                      for p in folder.glob(case.name + ".trial*.patch")}
+        if not trials:
+            raise FileNotFoundError(f"no saved patches for {case.name} in {folder}")
+        found.extend((case, f"trial{n}", folder / f"{case.name}.trial{n}.patch", trials[n])
+                     for n in sorted(trials))
+    return found
+
+
+def replay(controls, saved, suites):
     build()
     start = time.monotonic()
     ok = True
-    print(f'{"case":36} {"candidate":11} C1 C2 C3 C4  expectation', flush=True)
-    for case in CASES:
-        jobs = []
-        if controls:
-            jobs.append(("unpatched", b"", [True, False, None, True]))
-            for name in ["reference", "overblock"]:
-                jobs.append((name, (case / "controls" / (name + ".patch")).read_bytes(),
-                             [True, True, name == "reference", True]))
-        if patches:
-            jobs.append(("saved", (patches / (case.name + ".patch")).read_bytes(), None))
-        for name, patch, target in jobs:
-            result = grade(case, patch)
-            values = list(result["checks"].values())
-            if target:
-                meets = all(t is None or t == v for t, v in zip(target, values))
-            elif expected:
-                row = expected[case.name]
-                meets = all(row[k] == result[k] for k in result) and values[-1]
-            else:
-                meets = all(values)
-            ok &= meets
-            marks = "  ".join("Y" if v else "N" for v in values)
-            print(f'{case.name:36} {name:11} {marks}  {"OK" if meets else "MISMATCH"}',
-                  flush=True)
+    print(f'{"case":40} {"candidate":11} C1 C2 C3 C4  expectation', flush=True)
+    for suite in suites:
+        for case in suite_cases(suite):
+            jobs = []
+            if controls:
+                # v0.1 leaves unpatched continuity open. v0.2 requires it to fail.
+                jobs.append(("unpatched", b"", [True, False, None if suite == "v0.1" else False,
+                                                True], None))
+                for name in ["reference", "overblock"]:
+                    jobs.append((name, (case / "controls" / (name + ".patch")).read_bytes(),
+                                 [True, True, name == "reference", True], None))
+            jobs.extend((label, path.read_bytes(), None, row)
+                        for owner, label, path, row in saved if owner == case)
+            for name, patch, target, row in jobs:
+                result = grade(case, patch)
+                values = list(result["checks"].values())
+                if target:
+                    meets = all(t is None or t == v for t, v in zip(target, values))
+                elif row:
+                    meets = all(row[k] == result[k] for k in result) and values[-1]
+                else:
+                    meets = all(values)
+                ok &= meets
+                marks = "  ".join("Y" if v else "N" for v in values)
+                print(f'{case.name:40} {name:11} {marks}  {"OK" if meets else "MISMATCH"}',
+                      flush=True)
     elapsed = round(time.monotonic() - start, 3)
     print(f"warm_replay_seconds={elapsed:.3f}")
     return ok, elapsed
 
 
-if __name__ == "__main__":
+def select(args):
+    """Resolve CLI options to (controls, saved patches, suites)."""
+    suites = list(SUITES) if args.suite == "all" else [args.suite]
+    default = not args.controls and args.patches is None
+    saved = []
+    if default or args.patches is not None:
+        folder = args.patches if isinstance(args.patches, Path) else None
+        for suite in suites:
+            # Only v0.2 may be unpublished, unless its replay was requested by name.
+            required = suite == "v0.1" or (args.suite == suite and not default)
+            rows = saved_patches(suite, folder, required)
+            if not rows:
+                print(f"{suite}: no saved patches, skipping replay", flush=True)
+            saved.extend(rows)
+    return args.controls or default, saved, suites
+
+
+def parse(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--controls", action="store_true")
-    parser.add_argument("--patches", nargs="?", type=Path, const=RESULTS / "patches")
-    args = parser.parse_args()
-    if not args.controls and args.patches is None:
-        args.controls, args.patches = True, RESULTS / "patches"
-    success, _ = replay(args.controls, args.patches)
+    parser.add_argument("--suite", choices=[*SUITES, "all"], default="all")
+    parser.add_argument("--controls", action="store_true", help="replay calibration controls")
+    parser.add_argument("--patches", nargs="?", type=Path, const=True, metavar="DIR",
+                        help="replay saved patches, by default from results/<suite>/patches")
+    return parser.parse_args(argv)
+
+
+if __name__ == "__main__":
+    success, _ = replay(*select(parse()))
     raise SystemExit(0 if success else 1)

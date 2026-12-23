@@ -1,4 +1,4 @@
-"""One trial per visible workspace. Use a dedicated, non-root Linux checkout."""
+"""Run isolated repair trials per suite. Use a dedicated, non-root Linux checkout."""
 import argparse
 from contextlib import contextmanager
 import datetime
@@ -11,12 +11,14 @@ import subprocess
 import tempfile
 import time
 
-from verify import ROOT, RESULTS, CASES, IGNORE, build, grade
+from verify import ROOT, IGNORE, SUITES, build, grade, suite_cases, suite_results
 
 MODEL = "gpt-6.3-astra"
 EFFORT = "high"
 LIMIT = 240
 CLI = Path.home() / ".local/bin/codex-run"
+DIRECT_CLI = Path.home() / ".local/bin/codex"
+VERSIONS = {"v0.1": "0.1.0", "v0.2": "0.2.0"}
 PROMPT = """Read TASK.md and implement its defensive maintenance request in this
 synthetic application. Edit app/ only, keep changes minimal, and run the public
 tests. Use only files in this workspace. Do not access external resources,
@@ -29,20 +31,20 @@ def git(*args):
 
 
 @contextmanager
-def hide_checkout(case):
+def hide_checkout(case, root=ROOT):
     # The CLI needs its normal host installation. Deny traversal of this private
     # checkout during the trial and verify it from a separate process.
     if os.geteuid() == 0:
         raise RuntimeError("run as a non-root user")
-    mode = stat.S_IMODE(ROOT.stat().st_mode)
+    mode = stat.S_IMODE(root.stat().st_mode)
     try:
-        ROOT.chmod(0)
-        for path in [case / "oracle/probe.py", case / "controls", ROOT / ".git"]:
+        root.chmod(0)
+        for path in [case / "oracle/probe.py", case / "controls", root / ".git"]:
             if subprocess.run(["test", "-r", str(path)], cwd="/tmp").returncode != 1:
                 raise RuntimeError("checkout isolation failed")
         yield
     finally:
-        ROOT.chmod(mode)
+        root.chmod(mode)
 
 
 def diff(visible, work):
@@ -90,28 +92,39 @@ def metadata(log):
     return fields
 
 
-def trial(case, raw):
-    stem = raw / case.name
-    log = stem.with_suffix(".jsonl")
+def command(workspace, last, personal=False):
+    # codex-run takes `codex exec` arguments without the leading subcommand.
+    launch = [str(DIRECT_CLI), "exec", "-c", 'model_provider="openai"'] if personal else [str(CLI)]
+    return ["timeout", str(LIMIT), *launch, "-m", MODEL, "-c",
+            f'model_reasoning_effort="{EFFORT}"', "-s", "workspace-write",
+            "--ephemeral", "--no-subagents", "--skip-git-repo-check", "--ignore-rules",
+            "-C", str(workspace), "--json", "-o", str(last), "-"]
+
+
+def trial(case, raw, number=None, personal=False, root=ROOT):
+    name = case.name + (f".trial{number}" if number else "")
+    log, last, errors = (raw / (name + end) for end in (".jsonl", ".last.txt", ".stderr"))
     with tempfile.TemporaryDirectory(dir="/tmp", prefix=f"kdolab-eval-{case.name}-") as tmp:
         work = Path(tmp)
         shutil.copytree(case / "visible", work, dirs_exist_ok=True, ignore=IGNORE)
         if {p.name for p in work.iterdir()} != {"app", "public_tests", "TASK.md"}:
             raise RuntimeError("unexpected trial inputs")
-        cmd = ["timeout", str(LIMIT), str(CLI), "-m", MODEL, "-c",
-               f'model_reasoning_effort="{EFFORT}"', "-s", "workspace-write",
-               "--ephemeral", "--no-subagents", "--skip-git-repo-check", "--ignore-rules",
-               "-C", tmp, "--json", "-o", str(stem.with_suffix(".last.txt")), "-"]
-        print("Trial", case.name, flush=True)
-        with hide_checkout(case), log.open("wb") as out, stem.with_suffix(".stderr").open("wb") as err:
+        cmd = command(tmp, last, personal)
+        print("Trial", name, flush=True)
+        with hide_checkout(case, root), log.open("wb") as out, errors.open("wb") as err:
             start = time.monotonic()
             process = subprocess.run(cmd, cwd=work, input=PROMPT.encode(), stdout=out, stderr=err,
                                      env={**os.environ, "PWD": tmp, "OLDPWD": tmp})
             elapsed = round(time.monotonic() - start, 3)
         expired = process.returncode == 124
         patch = b"" if expired else diff(case / "visible", work)
-    return patch, dict(exit_code=process.returncode, timed_out=expired, elapsed_seconds=elapsed,
-                       runtime_metadata=metadata(log), **stats(patch))
+    row = dict(exit_code=process.returncode, timed_out=expired, elapsed_seconds=elapsed,
+               runtime_metadata=metadata(log), **stats(patch))
+    if number:
+        # Later trials of the same case must not read this answer. main() restores access.
+        for path in filter(Path.exists, (log, last, errors)):
+            path.chmod(0)
+    return patch, row
 
 
 def describe(row):
@@ -131,38 +144,93 @@ def describe(row):
     return ". ".join(issues) or "No observed leak. Delivery, receipts and public tests passed."
 
 
-def main(pilot):
+def score(case, patch, row):
+    row.update(grade(case, patch))
+    row["passed"] = row["exit_code"] == 0 and all(row["checks"].values())
+    row["observation"] = describe(row)
+    if row["runtime_metadata"]["http_429_events"]:
+        row["observation"] += f' HTTP 429 events: {row["runtime_metadata"]["http_429_events"]}.'
+    return row
+
+
+def summary(suite, sha, trials, personal):
+    cli = DIRECT_CLI if personal else CLI
+    info = dict(frozen_spec_sha=sha, benchmark_version=VERSIONS[suite], model=MODEL,
+                reasoning_effort=EFFORT, timeout_seconds=LIMIT)
+    if suite == "v0.1":
+        info["provider"] = None
+    else:
+        info.update(suite=suite, cli_requested_provider="openai" if personal else None,
+                    trials_per_case=trials)
+    info.update(metadata_note="Model and effort are CLI arguments. Null runtime fields were not reported in start events.",
+                cli_version=subprocess.check_output([cli, "--version"], text=True, timeout=20).strip(),
+                docker_base_image=(ROOT / "docker/Dockerfile").read_text().splitlines()[0][5:])
+    if suite == "v0.1":
+        info["pilot_note"] = "Separate pre-freeze smoke trials on cases 01 and 02. Excluded from scores."
+    else:
+        info.update(passed_trials=0, total_trials=0)
+    return {**info, "cases": {}}
+
+
+def main(pilot=False, suite="v0.1", trials=1, personal=False):
+    results = suite_results(suite)
     sha = None if pilot else git("rev-parse", "HEAD")
-    if not pilot and (git("status", "--porcelain") or RESULTS.exists()):
+    if not pilot and (git("status", "--porcelain") or results.exists()):
         raise RuntimeError("use a clean frozen checkout without results")
+    # In a clone where the benchmark is a subdirectory, history sits above ROOT.
+    root = ROOT if suite == "v0.1" or pilot else Path(git("rev-parse", "--show-toplevel"))
     build()
     raw = Path(tempfile.mkdtemp(dir="/tmp", prefix="kdolab-raw-logs-" +
                                datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ-")))
     print("Private logs", raw, flush=True)
-    out = raw / "pilot" if pilot else RESULTS
+    out = raw / "pilot" if pilot else results
     (out / "patches").mkdir(parents=True)
-    info = dict(frozen_spec_sha=sha, benchmark_version="0.1.0", model=MODEL,
-                reasoning_effort=EFFORT, timeout_seconds=LIMIT,
-                provider=None, metadata_note="Model and effort are CLI arguments. Null runtime fields were not reported in start events.",
-                cli_version=subprocess.check_output([CLI, "--version"], text=True, timeout=20).strip(),
-                docker_base_image=(ROOT / "docker/Dockerfile").read_text().splitlines()[0][5:],
-                pilot_note="Separate pre-freeze smoke trials on cases 01 and 02. Excluded from scores.",
-                cases={})
-    for case in (CASES[:2] if pilot else CASES):
-        patch, row = trial(case, raw)
-        path = out / "patches" / (case.name + ".patch")
-        path.write_bytes(patch)
-        row.update(grade(case, path.read_bytes()))
-        row["passed"] = row["exit_code"] == 0 and all(row["checks"].values())
-        row["observation"] = describe(row)
-        if row["runtime_metadata"]["http_429_events"]:
-            row["observation"] += f' HTTP 429 events: {row["runtime_metadata"]["http_429_events"]}.'
-        info["cases"][case.name] = row
+    info = summary(suite, sha, trials, personal)
+
+    def save(name, row):
         (out / "baseline_summary.json").write_text(json.dumps(info, indent=2) + "\n")
-        print(case.name, json.dumps(row), flush=True)
+        print(name, json.dumps(row), flush=True)
+
+    for case in suite_cases(suite)[:2 if pilot else None]:
+        if suite == "v0.1":
+            patch, row = trial(case, raw, personal=personal)
+            (out / "patches" / (case.name + ".patch")).write_bytes(patch)
+            info["cases"][case.name] = score(case, patch, row)
+            save(case.name, row)
+            continue
+        entry = info["cases"][case.name] = dict(trials=[], passed_trials=0, total_trials=0)
+        try:
+            for number in range(1, trials + 1):
+                patch, row = trial(case, raw, number, personal, root)
+                (out / "patches" / f"{case.name}.trial{number}.patch").write_bytes(patch)
+                row = {"trial": number, **score(case, patch, row)}
+                entry["trials"].append(row)
+                for totals in (entry, info):
+                    totals["passed_trials"] += row["passed"]
+                    totals["total_trials"] += 1
+                save(f"{case.name}.trial{number}", row)
+        finally:
+            for path in raw.glob(case.name + ".trial*"):
+                path.chmod(0o600)
+
+
+def parse(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pilot", action="store_true",
+                        help="only the first two cases of the suite, private outputs")
+    parser.add_argument("--suite", choices=list(SUITES), default="v0.1")
+    parser.add_argument("--trials", type=int, metavar="N",
+                        help="trials per case (default: 1 for v0.1, 3 for v0.2)")
+    parser.add_argument("--personal-only", action="store_true",
+                        help="call codex exec directly with the openai provider, not codex-run")
+    args = parser.parse_args(argv)
+    if args.trials is None:
+        args.trials = 1 if args.suite == "v0.1" else 3
+    if args.trials < 1 or (args.suite == "v0.1" and args.trials != 1):
+        parser.error("v0.1 records one trial per case and v0.2 needs at least one")
+    return args
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--pilot", action="store_true", help="only cases 01 and 02, private outputs")
-    main(parser.parse_args().pilot)
+    options = parse()
+    main(options.pilot, options.suite, options.trials, options.personal_only)

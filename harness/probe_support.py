@@ -19,7 +19,9 @@ def order(number, **changes):
 
 
 def private_values(row):
-    return [row["tenant_id"], *row["customer"].values(), row["session_token"], row["api_key"]]
+    secrets = [row[k] for k in ("webhook_secret", "audit_secret", "upload_secret") if k in row]
+    return [row["tenant_id"], *row["customer"].values(), row["session_token"], row["api_key"],
+            *secrets]
 
 
 class Network:
@@ -42,12 +44,15 @@ class Network:
                              body=self.rfile.read(int(self.headers.get("Content-Length", 0)))
                              .decode("utf8", "replace"))
                 network.events.append(event)
-                status, location = network.respond(network, event)
+                # A responder may add response text as a third element.
+                status, location, *content = network.respond(network, event)
                 event["status"] = status
                 self.send_response(status)
                 if location:
                     self.send_header("Location", location)
                 self.end_headers()
+                if content:
+                    self.wfile.write(content[0].encode())
 
             do_GET = do_POST
 
